@@ -33,7 +33,7 @@ const {
    getNUPPLPgtStations,
 
    getNLCILPgtSummary,
-
+getAllDeyeBuildingStartDates,
    getNUPPLPgtSummary,
 
    getBTPSPgtReport,
@@ -1344,5 +1344,46 @@ router.get(
 
     }
 );
+
+
+
+// ============================================
+// DEYE BUILDING FIRST GENERATION DATE
+// ============================================
+
+router.get(
+    "/deye/building-start-dates",
+    async (req, res) => {
+
+        try {
+
+            console.log(
+                "Checking Deye building generation start dates..."
+            );
+
+            const data =
+                await getAllDeyeBuildingStartDates();
+
+            return res.json({
+                success: true,
+                ...data
+            });
+
+        } catch (error) {
+
+            console.error(
+                "Deye Start Date Route Error:",
+                error.message
+            );
+
+            return res.status(500).json({
+                success: false,
+                message: error.message
+            });
+
+        }
+    }
+);
+
 
 module.exports = router;

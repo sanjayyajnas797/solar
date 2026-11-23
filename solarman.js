@@ -945,7 +945,193 @@ const getSolarmanInverterHistoricalEnergy = async (
   }
 };
 
+
+
+// =====================================================
+// SOLARMAN HISTORY FROM FIRST GENERATION
+// END DATE = DEYE FIRST GENERATION DATE
+// =====================================================
+
+async function getSolarmanStationHistoryRange(
+    stationId,
+    deyeStartDate,
+    scanFrom = "2026-01-01"
+) {
+    try {
+
+        const token = await getSolarmanToken();
+
+        const parseDate = (date) =>
+            new Date(`${date}T00:00:00.000Z`);
+
+        const formatDate = (date) =>
+            date.toISOString().slice(0, 10);
+
+        const finalEnd = parseDate(deyeStartDate);
+
+        let currentStart = parseDate(scanFrom);
+
+        if (
+            Number.isNaN(finalEnd.getTime()) ||
+            Number.isNaN(currentStart.getTime()) ||
+            currentStart > finalEnd
+        ) {
+            throw new Error("Invalid date range");
+        }
+
+        let allItems = [];
+
+        // =========================================
+        // FETCH HISTORY IN 31-DAY CHUNKS
+        // =========================================
+
+        while (currentStart <= finalEnd) {
+
+            let currentEnd = new Date(currentStart);
+
+            currentEnd.setUTCDate(
+                currentEnd.getUTCDate() + 30
+            );
+
+            if (currentEnd > finalEnd) {
+                currentEnd = new Date(finalEnd);
+            }
+
+            const startTime = formatDate(currentStart);
+            const endTime = formatDate(currentEnd);
+
+            console.log(
+                "SOLARMAN RANGE:",
+                stationId,
+                startTime,
+                endTime
+            );
+
+            const response = await axios.post(
+                `${BASE_URL}/station/v1.0/history`,
+                {
+                    stationId: Number(stationId),
+                    timeType: 2,
+                    startTime,
+                    endTime
+                },
+                {
+                    params: {
+                        language: "en"
+                    },
+                    headers: {
+                        Authorization: `Bearer ${token}`,
+                        "Content-Type": "application/json"
+                    },
+                    timeout: 30000
+                }
+            );
+
+            const items =
+                response.data?.stationDataItems || [];
+
+            allItems.push(...items);
+
+            currentStart = new Date(currentEnd);
+
+            currentStart.setUTCDate(
+                currentStart.getUTCDate() + 1
+            );
+        }
+
+        // =========================================
+        // NORMALIZE DAILY HISTORY
+        // =========================================
+
+        const dailyData = allItems.map(item => {
+
+            const date = item.year && item.month && item.day
+                ? `${item.year}-${String(item.month).padStart(2, "0")}-${String(item.day).padStart(2, "0")}`
+                : String(item.time || "").slice(0, 10);
+
+            return {
+                date,
+                generation: Number(item.generationValue || 0),
+                consumption: Number(item.consumptionValue || 0)
+            };
+
+        }).filter(item =>
+            /^\d{4}-\d{2}-\d{2}$/.test(item.date)
+        );
+
+        // =========================================
+        // FIND FIRST POSITIVE GENERATION DATE
+        // =========================================
+
+        const validData = dailyData
+            .filter(item =>
+                item.generation > 0 &&
+                item.date >= scanFrom &&
+                item.date <= deyeStartDate
+            )
+            .sort((a, b) =>
+                a.date.localeCompare(b.date)
+            );
+
+        const solarmanFirstDate =
+            validData.length > 0
+                ? validData[0].date
+                : null;
+
+        // =========================================
+        // RETURN SOLARMAN DATA
+        // =========================================
+
+        const finalData = solarmanFirstDate
+            ? dailyData
+                .filter(item =>
+                    item.date >= solarmanFirstDate &&
+                    item.date <= deyeStartDate
+                )
+                .sort((a, b) =>
+                    a.date.localeCompare(b.date)
+                )
+            : [];
+
+        return {
+
+            success: true,
+
+            solarmanStationId: Number(stationId),
+
+            solarmanFirstGenerationDate:
+                solarmanFirstDate,
+
+            deyeFirstGenerationDate:
+                deyeStartDate,
+
+            totalDays: finalData.length,
+
+            totalGeneration: Number(
+                finalData.reduce(
+                    (sum, item) => sum + item.generation,
+                    0
+                ).toFixed(2)
+            ),
+
+            data: finalData
+
+        };
+
+    } catch (error) {
+
+        console.error(
+            "SOLARMAN RANGE HISTORY ERROR:",
+            error.response?.data || error.message
+        );
+
+        throw error;
+    }
+}
+
+
 module.exports = {
+    getSolarmanStationHistoryRange,
   getSolarmanToken,
   getSolarmanBuildings,
   getSolarmanDevices,

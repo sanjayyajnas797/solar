@@ -10,6 +10,10 @@ const https = require("https");
 
 const { getMQTTWeather } = require('./mqtt');
 
+const {
+    getSolarmanStationHistoryRange
+} = require("./solarman");
+
 // const {
 //     getSolarmanBuildings,
 //     getSolarmanDevices,
@@ -1000,9 +1004,101 @@ async function getLast10DaysData(stationId) {
   }
 }
 
+// ============================================
+// NLCIL DEYE + SOLARMAN BUILDING MAPPING
+// SCREEN HOUSE A & B EXCLUDED
+// ============================================
+
+const NLCIL_SOLARMAN_MAPPING = {
+
+    // CWPH - Both Deye inverters share one Solarman station
+    62847751: {
+        solarmanId: 66304461,
+        deyeStart: "2026-10-24"
+    },
+
+    62876716: {
+        solarmanId: 66304461,
+        deyeStart: "2026-11-05"
+    },
+
+    // CANTEEN
+    62847670: {
+        solarmanId: 66298164,
+        deyeStart: "2026-10-24"
+    },
+
+    // L&DC BLOCK 20 INV-2
+    62845058: {
+        solarmanId: 66216645,
+        deyeStart: "2026-10-26"
+    },
+
+    // SERVICE BUILDING
+    62847553: {
+        solarmanId: 66190501,
+        deyeStart: "2026-10-26"
+    },
+
+    // WCTP STORE
+    62847577: {
+        solarmanId: 66190387,
+        deyeStart: "2026-10-27"
+    },
+
+    // SALT STORAGE
+    62847531: {
+        solarmanId: 66190379,
+        deyeStart: "2026-10-24"
+    },
+
+    // BRINE PIT
+    62847440: {
+        solarmanId: 66190371,
+        deyeStart: "2026-10-24"
+    },
+
+    // TPS-2 AO BUILDING
+    62847721: {
+        solarmanId: 66073004,
+        deyeStart: "2026-10-27"
+    },
+
+    // TPS-2 EXPANSION AO BUILDING
+    62903850: {
+        solarmanId: 65599808,
+        deyeStart: "2026-11-04"
+    },
+
+    // L&DC BLOCK 20 INV-1
+    62834914: {
+        solarmanId: 65598590,
+        deyeStart: "2026-10-23"
+    },
+
+    // DM PLANT INV-1
+    62847486: {
+        solarmanId: 65589916,
+        deyeStart: "2026-10-26"
+    },
+
+    // DM PLANT INV-2
+    62847506: {
+        solarmanId: 65589786,
+        deyeStart: "2026-10-26"
+    },
+
+    // WTP FILTER BED
+    62845062: {
+        solarmanId: 65588853,
+        deyeStart: "2026-10-26"
+    }
+
+};
+
 // ================= REPORT DATE RANGE =================
 
-async function getReportData(stationId, fromDate, toDate) {
+async function getDeyeReportData(stationId, fromDate, toDate){
 
     try {
 
@@ -1113,6 +1209,224 @@ async function getReportData(stationId, fromDate, toDate) {
         console.log("Report API Error :", err);
 
         return [];
+
+    }
+
+}
+
+// ============================================
+// COMBINED SOLARMAN + DEYE REPORT
+// ============================================
+
+async function getReportData(
+    stationId,
+    fromDate,
+    toDate
+) {
+
+    try {
+
+        const mapping =
+            NLCIL_SOLARMAN_MAPPING[String(stationId)];
+
+        // Other buildings: existing Deye report
+        if (!mapping) {
+
+            return await getDeyeReportData(
+                stationId,
+                fromDate,
+                toDate
+            );
+
+        }
+
+        const {
+            solarmanId,
+            deyeStart
+        } = mapping;
+
+        console.log("=================================");
+        console.log("COMBINED BUILDING REPORT");
+        console.log("DEYE ID:", stationId);
+        console.log("SOLARMAN ID:", solarmanId);
+        console.log("DEYE START:", deyeStart);
+        console.log("USER FROM:", fromDate);
+        console.log("USER TO:", toDate);
+        console.log("=================================");
+
+
+        // ========================================
+        // 1. SOLARMAN HISTORICAL DATA
+        // BEFORE DEYE START DATE
+        // ========================================
+
+        let solarmanData = [];
+
+        if (fromDate < deyeStart) {
+
+            const solarmanHistory =
+                await getSolarmanStationHistoryRange(
+                    solarmanId,
+                    deyeStart,
+                    "2026-01-01"
+                );
+
+            solarmanData =
+                (solarmanHistory.data || [])
+                    .filter(item =>
+
+                        item.date >= fromDate &&
+                        item.date < deyeStart &&
+                        item.date <= toDate
+
+                    )
+                    .map(item => ({
+
+                        date: item.date,
+
+                        generation:
+                            Number(item.generation || 0),
+
+                        source: "SOLARMAN"
+
+                    }));
+
+        }
+
+
+        // ========================================
+        // 2. DEYE DATA
+        // FROM DEYE START DATE
+        // ========================================
+
+        let deyeData = [];
+
+        const deyeFromDate =
+            fromDate > deyeStart
+                ? fromDate
+                : deyeStart;
+
+        if (toDate >= deyeStart) {
+
+            deyeData =
+                await getDeyeReportData(
+                    stationId,
+                    deyeFromDate,
+                    toDate
+                );
+
+            deyeData =
+                deyeData.map(item => ({
+
+                    ...item,
+
+                    generation:
+                        Number(item.generation || 0),
+
+                    source: "DEYE"
+
+                }));
+
+        }
+
+
+        // ========================================
+        // 3. MERGE BOTH SOURCES
+        // ========================================
+
+        const combinedMap = new Map();
+
+        solarmanData.forEach(item => {
+
+            combinedMap.set(
+                item.date,
+                item
+            );
+
+        });
+
+        // Deye takes priority from its start date
+        deyeData.forEach(item => {
+
+            combinedMap.set(
+                item.date,
+                item
+            );
+
+        });
+
+
+        // ========================================
+        // 4. CREATE CONTINUOUS DATE REPORT
+        // ========================================
+
+        const finalReport = [];
+
+        let current = new Date(
+            `${fromDate}T00:00:00Z`
+        );
+
+        const end = new Date(
+            `${toDate}T00:00:00Z`
+        );
+
+        while (current <= end) {
+
+            const date =
+                current.toISOString().slice(0, 10);
+
+            const item =
+                combinedMap.get(date);
+
+            finalReport.push({
+
+                date,
+
+                generation:
+                    Number(
+                        item?.generation || 0
+                    ),
+
+                source:
+                    item?.source || "NO_DATA"
+
+            });
+
+            current.setUTCDate(
+                current.getUTCDate() + 1
+            );
+
+        }
+
+
+        // ========================================
+        // 5. TOTAL GENERATION
+        // ========================================
+
+        const totalGeneration =
+            finalReport.reduce(
+                (sum, item) =>
+                    sum + Number(item.generation || 0),
+                0
+            );
+
+
+        console.log("SOLARMAN RECORDS:", solarmanData.length);
+        console.log("DEYE RECORDS:", deyeData.length);
+        console.log("COMBINED TOTAL:", totalGeneration);
+
+
+        return finalReport;
+
+    }
+    catch (error) {
+
+        console.error(
+            "COMBINED REPORT ERROR:",
+            error.response?.data || error.message
+        );
+
+        throw error;
 
     }
 
@@ -9311,6 +9625,233 @@ async function getInverterHistoryForDate(stationId, date) {
     );
 }
 
+
+// ============================================
+// FIND DEYE BUILDING FIRST GENERATION DATE
+// ============================================
+
+
+const DEYE_TARGET_STATIONS = [
+    { id: 62847751, label: "TPS2 - CWPH Stage2 INV-1" },
+    { id: 62876716, label: "TPS2 - CWPH Stage2 INV-2" },
+    { id: 62847670, label: "NLCIL-TPS 2 CANTEEN BUILDING" },
+    { id: 62845058, label: "NLCIL-L&DC Block 20 (INV-2)" },
+    { id: 62847553, label: "NLCIL-NNTPS Service Building" },
+    { id: 62847577, label: "NLCIL-NNTPS WCTP Stores" },
+    { id: 62847531, label: "NLCIL-NNTPS Salt Storage" },
+    { id: 62847440, label: "NLCIL-NNTPS Brine Pit" },
+    { id: 61987689, label: "NLCIL-TPS 2 EXPN SCREEN HOUSE A" },
+    { id: 61987940, label: "NLCIL-TPS 2 EXPN SCREEN HOUSE B" },
+    { id: 62847721, label: "NLCIL-TPS-2 AO BUILDING" },
+    { id: 62903850, label: "NLCIL-TPS-2 EXPANSION AO BUILDING" },
+    { id: 62834914, label: "NLCIL-L&DC Block-20 (INV-1)" },
+    { id: 62847486, label: "NLCIL-NNTPS DM Plant (INV-1)" },
+    { id: 62847506, label: "NLCIL-NNTPS DM Plant (INV-2)" },
+    { id: 62845062, label: "NLCIL-WTP - Water" }
+];
+
+// ============================================
+// FIND FIRST DEYE GENERATION DATE
+// 2026 ONLY
+// ============================================
+
+async function getDeyeBuildingStartDate(
+    station,
+    displayName = station.name
+) {
+    try {
+
+        const scanStart = "2026-01-01";
+        const today = getISTDate(0);
+
+        let currentStart =
+            new Date(scanStart + "T00:00:00Z");
+
+        const finalEnd =
+            new Date(today + "T00:00:00Z");
+
+        let firstGenerationDate = null;
+        let totalRecords = 0;
+
+        while (currentStart <= finalEnd) {
+
+            let currentEnd = new Date(currentStart);
+
+            // Maximum 31 days per API request
+            currentEnd.setUTCDate(
+                currentEnd.getUTCDate() + 30
+            );
+
+            if (currentEnd > finalEnd) {
+                currentEnd = new Date(finalEnd);
+            }
+
+            const startAt =
+                currentStart.toISOString().slice(0, 10);
+
+            const endAt =
+                currentEnd.toISOString().slice(0, 10);
+
+            console.log(
+                `DEYE HISTORY: ${displayName} | ${startAt} to ${endAt}`
+            );
+
+            const result = await api(
+                "/v1.0/station/history",
+                {
+                    stationId: Number(station.id),
+                    startAt,
+                    endAt,
+                    granularity: 2
+                }
+            );
+
+            const records =
+                result.stationDataItems || [];
+
+            totalRecords += records.length;
+
+            const validRecords = records.map(item => {
+
+                let date = null;
+
+                if (item.year && item.month && item.day) {
+                    date =
+                        `${item.year}-${String(item.month).padStart(2, "0")}-${String(item.day).padStart(2, "0")}`;
+                } else if (
+                    typeof item.time === "string" &&
+                    item.time.includes("-")
+                ) {
+                    date = item.time.slice(0, 10);
+                }
+
+                return {
+                    date,
+                    generation: Number(item.generationValue || 0)
+                };
+
+            }).filter(item =>
+                item.date &&
+                item.generation > 0 &&
+                item.date >= scanStart &&
+                item.date <= today
+            ).sort((a, b) =>
+                a.date.localeCompare(b.date)
+            );
+
+            if (validRecords.length > 0) {
+
+                firstGenerationDate =
+                    validRecords[0].date;
+
+                break;
+            }
+
+            currentStart = new Date(currentEnd);
+            currentStart.setUTCDate(
+                currentStart.getUTCDate() + 1
+            );
+        }
+
+        return {
+            stationId: station.id,
+            buildingName: displayName,
+            deyeStationName: station.name,
+            firstGenerationDate,
+            recordsChecked: totalRecords,
+            status: firstGenerationDate
+                ? "FOUND"
+                : "NO_GENERATION_IN_2026"
+        };
+
+    } catch (error) {
+
+        console.error(
+            "DEYE START DATE ERROR:",
+            displayName,
+            error.response?.data || error.message
+        );
+
+        return {
+            stationId: station.id,
+            buildingName: displayName,
+            firstGenerationDate: null,
+            status: "API_ERROR"
+        };
+    }
+}
+
+
+// ============================================
+// CHECK ONLY SELECTED 15 BUILDINGS
+// ============================================
+
+async function getAllDeyeBuildingStartDates() {
+
+    const stations = await getStations();
+
+    const results = new Array(
+        DEYE_TARGET_STATIONS.length
+    );
+
+    let cursor = 0;
+
+    // Only 3 buildings scanned concurrently
+    async function worker() {
+
+        while (cursor < DEYE_TARGET_STATIONS.length) {
+
+            const index = cursor++;
+
+            const target = DEYE_TARGET_STATIONS[index];
+
+            const station = stations.find(
+                s => Number(s.id) === target.id
+            );
+
+            if (!station) {
+
+                results[index] = {
+                    stationId: target.id,
+                    buildingName: target.label,
+                    firstGenerationDate: null,
+                    status: "STATION_NOT_FOUND"
+                };
+
+                continue;
+            }
+
+            console.log(
+                `Checking ${index + 1}/${DEYE_TARGET_STATIONS.length}: ${target.label}`
+            );
+
+            results[index] =
+                await getDeyeBuildingStartDate(
+                    station,
+                    target.label
+                );
+        }
+    }
+
+    await Promise.all([
+        worker(),
+        worker(),
+        worker()
+    ]);
+
+    console.table(results);
+
+    return {
+        totalBuildings: 15,
+        totalStations: DEYE_TARGET_STATIONS.length,
+        scanFrom: "2026-01-01",
+        scanTo: getISTDate(0),
+        buildings: results
+    };
+}
+
+
+
 // ================= EXPORT =================
 
 module.exports={
@@ -9325,6 +9866,8 @@ getGraph,
  getCampusReport,
  getCampusPgtSummary,
  getPgtInverterEnergy,
+ getAllDeyeBuildingStartDates,
+getDeyeBuildingStartDate,
 
  getPgtReport,
  getNLCILPgtStations,
