@@ -7,6 +7,7 @@ const {
     getMainBuildingData,
 
     getSubBuildings,
+      getTodayGenerationTest,
 
   getLast10DaysData,
 
@@ -1384,6 +1385,48 @@ router.get(
         }
     }
 );
+
+// ============================================
+// TEST TODAY GENERATION - ONLY TWO BUILDINGS
+// ============================================
+
+router.get("/test/today-generation", async (req, res) => {
+
+    try {
+
+        const stationIds = ["61858673", "62213591"];
+
+        const results = await Promise.all(
+            stationIds.map(id => getTodayGenerationTest(id))
+        );
+
+        return res.json({
+            success: true,
+            date: new Intl.DateTimeFormat("en-CA", {
+                timeZone: "Asia/Kolkata",
+                year: "numeric",
+                month: "2-digit",
+                day: "2-digit"
+            }).format(new Date()),
+            buildings: results
+        });
+
+    } catch (error) {
+
+        console.error(
+            "TODAY GENERATION TEST ROUTE ERROR:",
+            error.response?.data || error.message
+        );
+
+        return res.status(500).json({
+            success: false,
+            message: error.message,
+            details: error.response?.data || null
+        });
+
+    }
+
+});
 
 
 module.exports = router;

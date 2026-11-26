@@ -58,7 +58,7 @@ let CACHE_PROMISE = null;
 // ================= TODAY GENERATION CACHE =================
 // Preserve last valid daily generation while inverter is offline
 
-let TODAY_GENERATION_CACHE = {};
+
 
 
 // ================= TOKEN CACHE =================
@@ -461,9 +461,9 @@ checkInverter({
     collectionTime === 0 ||
     dataAge > 480;
 
-
 // =====================================================
-// TODAY GENERATION - PRESERVE LAST VALID VALUE
+// TODAY GENERATION - DIRECT DEYE API VALUE
+// NO OLD GENERATION CACHE
 // =====================================================
 
 const todayDate = getISTDate(0);
@@ -476,29 +476,27 @@ const dailyProductionValue = Number(
     dailyProductionItem?.value
 );
 
-const todayCacheKey =
-    `${todayDate}_${station.id}_${inverters[i].deviceSn}`;
+let collectionDateIST = null;
 
-// Update cache only when data is fresh.
-// If stale, preserve the previously stored value.
-
-if (
-    dailyProductionItem?.value !== undefined &&
-    dailyProductionItem?.value !== null &&
-    Number.isFinite(dailyProductionValue) &&
-    (!isStale || !TODAY_GENERATION_CACHE[todayCacheKey])
-) {
-    TODAY_GENERATION_CACHE[todayCacheKey] = {
-        date: todayDate,
-        value: dailyProductionValue
-    };
+if (collectionTime > 0) {
+    collectionDateIST = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(new Date(collectionTime * 1000));
 }
 
-// Always add last available generation
-today += Number(
-    TODAY_GENERATION_CACHE[todayCacheKey]?.value || 0
-);
-
+if (
+    collectionDateIST === todayDate &&
+    dailyProductionItem?.value !== undefined &&
+    dailyProductionItem?.value !== null &&
+    Number.isFinite(dailyProductionValue)
+) {
+    today += dailyProductionValue;
+} else {
+   
+}
 
 
 // =====================================================
@@ -9851,7 +9849,81 @@ async function getAllDeyeBuildingStartDates() {
 }
 
 
+// ============================================
+// TEST TODAY GENERATION FROM DEYE CLOUD
+// ONLY TWO STATIONS
+// ============================================
 
+async function getTodayGenerationTest(stationId) {
+
+    try {
+
+        const devices = await getDevices(stationId);
+
+        const inverters = devices.filter(d =>
+            d.deviceType === "INVERTER" ||
+            d.deviceType === "INV" ||
+            d.deviceType === 1
+        );
+
+        const results = await Promise.all(
+            inverters.map(async (inv) => {
+
+                const latest = await getLatest(inv.deviceSn);
+
+                const dailyItem = latest?.dataList?.find(
+                    d => d.key === "DailyActiveProduction"
+                );
+
+                const collectionTime = Number(
+                    latest?.collectionTime || 0
+                );
+
+                const collectionDateIST = collectionTime
+                    ? new Intl.DateTimeFormat("en-CA", {
+                        timeZone: "Asia/Kolkata",
+                        year: "numeric",
+                        month: "2-digit",
+                        day: "2-digit"
+                    }).format(new Date(collectionTime * 1000))
+                    : null;
+
+                return {
+                    deviceSn: String(inv.deviceSn),
+                    collectionTime,
+                    collectionDateIST,
+                    deviceState: latest?.deviceState ?? null,
+                    dailyActiveProduction:
+                        dailyItem?.value ?? null
+                };
+
+            })
+        );
+
+        const totalToday = results.reduce(
+            (sum, inv) =>
+                sum + Number(inv.dailyActiveProduction || 0),
+            0
+        );
+
+        return {
+            stationId: Number(stationId),
+            todayDate: getISTDate(0),
+            inverters: results,
+            totalToday: Number(totalToday.toFixed(2))
+        };
+
+    } catch (error) {
+
+        console.error(
+            "TODAY GENERATION TEST ERROR:",
+            stationId,
+            error.response?.data || error.message
+        );
+
+        throw error;
+    }
+}
 // ================= EXPORT =================
 
 module.exports={
@@ -9880,7 +9952,7 @@ getBTPSPgtStations,
 getBTPSPgtSummary,
 getAllNLCILPgtStations,
 getInverterHistoryForDate,
-
+getTodayGenerationTest,
 getNTPLPgtStations,
 getNTPLPgtReport
 };
