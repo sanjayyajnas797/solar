@@ -238,21 +238,41 @@ if (source === "SOLARMAN") {
 
 }
 
-  fetch(url)
-    .then(res => res.json())
-    .then(graph => {
-      const formatted = graph.map(item => ({
-        time: formatTime(item.time),
-        power: Number((item.power / 1000).toFixed(2))
-      }));
+ 
+const token = localStorage.getItem("token");
 
-      setData(formatted);
-      setProgress(100);
-      setTimeout(() => setLoading(false), 400);
+fetch(url, {
+    method: "GET",
+    headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+    }
+})
+    .then(async (res) => {
+        const result = await res.json();
+
+        if (!res.ok) {
+            throw new Error(
+                result.message || `Graph API Error: ${res.status}`
+            );
+        }
+
+        return result;
     })
-    .catch(() => {
-      setData([]);
-      setLoading(false);
+    .then(graph => {
+        const formatted = graph.map(item => ({
+            time: formatTime(item.time),
+            power: Number((item.power / 1000).toFixed(2))
+        }));
+
+        setData(formatted);
+        setProgress(100);
+        setTimeout(() => setLoading(false), 400);
+    })
+    .catch(error => {
+        console.error("Graph API Error:", error);
+        setData([]);
+        setLoading(false);
     });
 
 }, [stationId, type, selectedDate]); // ✅ ADD THIS

@@ -925,22 +925,113 @@ for (const result of historyResults) {
   }
 }
 
-// ================= LOGIN =================
+const NLCIL_BUILDING_GROUPS = {
+    TA_BUILDING: [
+        61858673, // Library
+        61858735, // Education Building
+        62198105, // Girls High School INV 1
+        62198134, // Girls High School INV 2
+        62213587, // Boys High School INV 1
+        62213591  // Boys High School INV 2
+    ],
 
-function login(email,password){
+    LDC: [
+        61862281, // L&DC Main Building INV 2
+        62265952, // L&DC Main Building INV 1
+        62834914, // Block 20 INV 1
+        62845058, // Block 20 INV 2
+        61890172, // PSTC Building
+        62845062  // WTP Filter Bed
+    ],
 
-if(
-email==="sun@gmail.com" &&
-password==="123456"
-)
-return jwt.sign(
-{email},
-"mysecret",
-{expiresIn:"1d"}
-);
+    NNTPS: [
+        62249620, // Softening Plant
+        62847440, // Brine Pit
+        62847486, // DM Plant INV 1
+        62847506, // DM Plant INV 2
+        62847531, // Salt Storage
+        62847553, // Service Building
+        62847577  // WCTP Store
+    ],
 
-throw new Error("Invalid credentials");
+    TPS1_EXP: [
+        61877114, // TPS2 EXP Switch Yard
+        61958164, // TPS1 EXP Canteen
+        61987689, // Screen House A
+        61987940, // Screen House B
+        61996683, // Ash Handling
+        62172989, // Switch Yard Building INV 1
+        62173001, // Switch Yard Building INV 2
+        62847670, // TPS2 Canteen
+        62847721, // TPS2 AO Building
+        62847751, // CWPH Stage 2 INV 1
+        62876716, // CWPH Stage 2 INV 2
+        62903850  // TPS2 EXP AO Building
+    ]
+};
+const NLCIL_USERS = {
+    "tabuilding@gmail.com": {
+        password: "tabuilding",
+        group: "TA_BUILDING"
+    },
 
+    "idc@gmail.com": {
+        password: "idc",
+        group: "LDC"
+    },
+
+    "nntps@gmail.com": {
+        password: "nntps",
+        group: "NNTPS"
+    },
+
+    "tpsexp@gmail.com": {
+        password: "tpsexp",
+        group: "TPS1_EXP"
+    }
+};
+function login(username, password) {
+
+    username = String(username || "").trim().toLowerCase();
+
+    const JWT_SECRET = process.env.JWT_SECRET || "mysecret";
+
+    // EXISTING ADMIN LOGIN
+    if (
+        username === "sun@gmail.com" &&
+        password === "123456"
+    ) {
+        return jwt.sign(
+            {
+                username,
+                email: username,
+                role: "admin",
+                group: "ALL",
+                allowedStationIds: []
+            },
+            JWT_SECRET,
+            { expiresIn: "1d" }
+        );
+    }
+
+    // NLCIL BUILDING LOGIN
+    const user = NLCIL_USERS[username];
+
+    if (!user || user.password !== password) {
+        throw new Error("Invalid username or password");
+    }
+
+    return jwt.sign(
+        {
+            username,
+            role: "building",
+            campus: "NLCIL",
+            group: user.group,
+            allowedStationIds: NLCIL_BUILDING_GROUPS[user.group]
+        },
+        JWT_SECRET,
+        { expiresIn: "1d" }
+    );
 }
 
 
@@ -1851,7 +1942,7 @@ const testRxBuildingKeys = new Set([
 
 const capacityMap = {
 
-    "NLCILLIBRARY50KWONGRID": 50.85,
+     "NLCILLIBRARY": 50.85,
 
     "NLCILEDUCATIONOFFICE": 23.73,
 

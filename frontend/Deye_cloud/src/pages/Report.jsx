@@ -68,15 +68,23 @@ function Report() {
                 campus
             );
 
-            const res = await axios.get(
-                `${API_BASE}/pgt/stations`,
-                {
-                    params: {
-                        campus: campus
-                    }
-                }
-            );
+           const token = localStorage.getItem("token");
 
+if (!token) {
+    throw new Error("Authentication token not found. Please login again.");
+}
+
+const res = await axios.get(
+    `${API_BASE}/pgt/stations`,
+    {
+        params: {
+            campus: campus
+        },
+        headers: {
+            Authorization: `Bearer ${token}`
+        }
+    }
+);
             console.log(
                 "Buildings Response:",
                 res.data

@@ -26,9 +26,13 @@ export default function Login() {
 
       const result = await login(email, password);
 
-      if (result.success) {
+     if (result.success) {
+    if (result.user?.role === "building") {
+        navigate("/buildings");
+    } else {
         navigate("/dashboard");
-      }
+    }
+}
       else {
         setError("Invalid email or password");
       }
@@ -77,13 +81,13 @@ export default function Login() {
 
             <label>Email Address</label>
 
-            <input
-              type="email"
-              placeholder="admin@nlc.com"
-              value={email}
-              onChange={(e)=>setEmail(e.target.value)}
-              required
-            />
+          <input
+    type="text"
+    placeholder="Enter username"
+    value={email}
+    onChange={(e) => setEmail(e.target.value)}
+    required
+/>
 
           </div>
 

@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import GaugeComponent from "react-gauge-component";
 import "../pages/Buildings.css";
-
+import { getLoggedInUser } from "../services/authservices";
 import API_BASE from "../pages/config";
 
 
@@ -129,6 +129,9 @@ export default function Buildings() {
   const dispatch=useDispatch()
   const navigate = useNavigate();
 
+  const user = getLoggedInUser();
+const isBuildingUser = user?.role === "building";
+
  
   
 
@@ -166,72 +169,54 @@ const data=useSelector((state)=>state.userinfo.list)
 // PGT YESTERDAY GENERATION
 // Use PGT API value for Building Yesterday
 // =====================================================
-
 useEffect(() => {
-
     const fetchPgtYesterday = async () => {
+        const user = getLoggedInUser();
+
+        // Building users: use yesterday value from sub-buildings API
+        if (user?.role !== "admin") {
+            return;
+        }
 
         try {
+            const yesterdayDate = new Date();
+            yesterdayDate.setDate(yesterdayDate.getDate() - 1);
 
-            const yesterdayDate =
-                new Date();
+            const date = yesterdayDate.toISOString().split("T")[0];
 
-            yesterdayDate.setDate(
-                yesterdayDate.getDate() - 1
-            );
-
-            const date =
-                yesterdayDate
-                    .toISOString()
-                    .split("T")[0];
+            const token = localStorage.getItem("token");
 
             const res = await fetch(
-                `${API_BASE}/report/campus-pgt/NLCIL?date=${date}`
+                `${API_BASE}/report/campus-pgt/NLCIL?date=${date}`,
+                {
+                    headers: {
+                        Authorization: `Bearer ${token}`
+                    }
+                }
             );
 
             if (!res.ok) {
-                throw new Error(
-                    `PGT API failed: ${res.status}`
-                );
+                throw new Error(`PGT API failed: ${res.status}`);
             }
 
-            const result =
-                await res.json();
+            const result = await res.json();
 
-           const map = {};
+            const map = {};
 
-(result?.buildings || [])
-    .forEach(item => {
+            (result?.buildings || []).forEach(item => {
+                map[String(item.stationId)] =
+                    Number(item.generation || 0);
+            });
 
-        map[String(item.stationId)] =
-            Number(item.generation || 0);
+            setPgtYesterdayMap(map);
 
-    });
-
-setPgtYesterdayMap(map);
-
-            console.log(
-                "✅ PGT YESTERDAY:",
-                date,
-                map
-            );
-
+        } catch (err) {
+            console.error("PGT Yesterday Error:", err);
         }
-        catch (err) {
-
-            console.error(
-                "❌ PGT Yesterday Error:",
-                err
-            );
-
-        }
-
     };
 
     fetchPgtYesterday();
-
 }, []);
-
 
  /* ========================= */
 /* PERFORMANCE OPTIMIZATION */
@@ -396,24 +381,59 @@ SUN Industrial Automations & Solutions Pvt Ltd
 </div>
 
 </div>
-
 <div className="secondheader-right">
 
-<div className="secondlive-box">
-<div className="live-dot-buildings"></div>
-<span>LIVE SYSTEM</span>
-</div>
+    <div className="secondlive-box">
+        <div className="live-dot-buildings"></div>
+        <span>LIVE SYSTEM</span>
+    </div>
 
-<div className="second-updated">
-Updated: {time}
-</div>
+    <div className="second-updated">
+        Updated: {time}
+    </div>
 
-<button
-className="back-btn"
-onClick={() => navigate("/dashboard")}
->
-← Back
-</button>
+    {isBuildingUser ? (
+    <>
+        <button
+            type="button"
+            onClick={() => navigate("/pgreport")}
+            style={{
+                background: "linear-gradient(135deg, #06b6d4, #0875e1)",
+                color: "#ffffff",
+                border: "none",
+                borderRadius: "25px",
+                padding: "12px 22px",
+                fontWeight: "700",
+                fontSize: "14px",
+                cursor: "pointer",
+                boxShadow: "0 4px 12px rgba(0, 150, 220, 0.3)",
+                whiteSpace: "nowrap"
+            }}
+        >
+            📄 PGT SUMMARY REPORT
+        </button>
+
+        <button
+            type="button"
+            className="back-btn"
+            onClick={() => {
+                localStorage.removeItem("token");
+                localStorage.removeItem("user");
+                navigate("/", { replace: true });
+            }}
+        >
+            Logout
+        </button>
+    </>
+) : (
+    <button
+        type="button"
+        className="back-btn"
+        onClick={() => navigate("/dashboard")}
+    >
+        ← Back
+    </button>
+)}
 
 </div>
 

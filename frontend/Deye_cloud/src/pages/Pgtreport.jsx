@@ -8,10 +8,17 @@ import MainLogo from "../assets/main logo.png";
 import SunLogo from "../assets/sunlogo.png";
 
 import API_BASE from "./config";
-
+import { getLoggedInUser } from "../services/authservices";
 import ExcelJS from "exceljs";
 
 function PgtReport() {
+
+    const user = getLoggedInUser();
+
+const isBuildingUser = user?.role === "building";
+
+const allowedStationIds = (user?.allowedStationIds || [])
+    .map(id => String(id));
 
     const navigate = useNavigate();
 
@@ -60,73 +67,80 @@ const [pgtStationCache, setPgtStationCache] = useState({
 
 const [pgtStationsLoading, setPgtStationsLoading] = useState(true);
 
-
-// =========================================================
-// LOAD BUILDINGS FOR SELECTED CAMPUS
-// =========================================================
-
 useEffect(() => {
-
     const loadPgtStations = async () => {
-
         try {
-
             setPgtStationsLoading(true);
 
-            console.log(
-                "Loading PGT buildings for campus:",
-                selectedCampus
-            );
+            const token = localStorage.getItem("token");
+
+            if (!token) {
+                throw new Error("Login token not found. Please login again.");
+            }
 
             const res = await axios.get(
                 `${API_BASE}/pgt/stations`,
                 {
                     params: {
                         campus: selectedCampus
+                    },
+                    headers: {
+                        Authorization: `Bearer ${token}`
                     }
                 }
             );
 
-            const stations =
-                Array.isArray(res.data)
-                    ? res.data
-                    : [];
+            const stations = Array.isArray(res.data)
+                ? res.data
+                : [];
 
-            console.log(
-                `${selectedCampus} PGT BUILDINGS:`,
-                stations
-            );
+            // Building login: show only allowed station IDs
+           // Backend already filters building user's allowed stations.
+// Do not filter a second time in frontend.
+const filteredStations = stations;
 
-            setPgtStations(stations);
+            console.log("PGT API RESPONSE:", res.data);
+            console.log("FILTERED PGT BUILDINGS:", filteredStations);
 
-            // cache
+            setPgtStations(filteredStations);
+
             setPgtStationCache(prev => ({
                 ...prev,
-                [selectedCampus]: stations
+                [selectedCampus]: filteredStations
             }));
 
-        }
-        catch (error) {
+            // Automatically select when only one building is available
+            if (isBuildingUser && filteredStations.length === 1) {
+                const station = filteredStations[0];
 
+                setSelectedStationId(String(station.stationId));
+                setSelectedBuildingName(station.buildingName || "");
+                setSelectedStationSource(station.source || "DEYE");
+            } else if (isBuildingUser) {
+                setSelectedStationId("");
+                setSelectedBuildingName("");
+                setSelectedStationSource("");
+            }
+
+        } catch (error) {
             console.error(
-                `${selectedCampus} PGT Buildings Load Error:`,
+                "PGT Buildings Load Error:",
                 error.response?.data || error.message
             );
 
             setPgtStations([]);
+            setSelectedStationId("");
+            setSelectedBuildingName("");
+            setSelectedStationSource("");
 
-        }
-        finally {
-
+        } finally {
             setPgtStationsLoading(false);
-
         }
-
     };
 
     loadPgtStations();
 
-}, [selectedCampus]);
+}, [selectedCampus, isBuildingUser]);
 
 
     // =========================================================
@@ -191,6 +205,14 @@ useEffect(() => {
    const stationId = selectedStationId;
 const stationSource = selectedStationSource;
 
+const token = localStorage.getItem("token");
+
+const authConfig = {
+    headers: {
+        Authorization: `Bearer ${token}`
+    }
+};
+
 // =========================================================
 // SMOOTH PROGRESS WHILE API IS LOADING
 // =========================================================
@@ -222,45 +244,49 @@ let progressTimer = setInterval(() => {
 let res;
 
 if (selectedCampus === "NLCIL") {
-    res = await axios.get(
-        `${API_BASE}/pgt/report/${stationId}`,
-        {
-            params: {
-                date: fromDate,
-                source: stationSource
-            }
+   res = await axios.get(
+    `${API_BASE}/pgt/report/${stationId}`,
+    {
+        ...authConfig,
+        params: {
+            date: fromDate,
+            source: stationSource
         }
-    );
+    }
+);
 }
 else if (selectedCampus === "NUPPL") {
     res = await axios.get(
-        `${API_BASE}/pgt/nuppl/report/${stationId}`,
-        {
-            params: {
-                date: fromDate
-            }
+    `${API_BASE}/pgt/nuppl/report/${stationId}`,
+    {
+        ...authConfig,
+        params: {
+            date: fromDate
         }
-    );
+    }
+);
 }
 else if (selectedCampus === "BTPS") {
-    res = await axios.get(
-        `${API_BASE}/pgt/btps/report/${stationId}`,
-        {
-            params: {
-                date: fromDate
-            }
+   res = await axios.get(
+    `${API_BASE}/pgt/btps/report/${stationId}`,
+    {
+        ...authConfig,
+        params: {
+            date: fromDate
         }
-    );
+    }
+);
 }
 else if (selectedCampus === "NTPL") {
-    res = await axios.get(
-        `${API_BASE}/pgt/ntpl/report/${stationId}`,
-        {
-            params: {
-                date: fromDate
-            }
+   res = await axios.get(
+    `${API_BASE}/pgt/ntpl/report/${stationId}`,
+    {
+        ...authConfig,
+        params: {
+            date: fromDate
         }
-    );
+    }
+);
 }
 
 
@@ -3110,59 +3136,27 @@ link.download =
     CAMPUS
 ================================================= */}
 
-<div className="pgt-filter-item">
+{!isBuildingUser && (
+    <div className="pgt-filter-item">
+        <label>Campus</label>
 
-    <label>
-        Campus
-    </label>
-
-    <select
-        value={selectedCampus}
-        onChange={(e) => {
-
-            const campus =
-                e.target.value;
-
-            setSelectedCampus(campus);
-
-            // Clear previous building
-            setSelectedStationId("");
-
-            setSelectedBuildingName("");
-
-            // Clear previous report
-            setReportData([]);
-
-            setTotals({
-                inverterEnergyInterval: null,
-                netExportEnergyInterval: null,
-                poaIrradiationInterval: null
-            });
-
-            setPgtCalculation(null);
-
-        }}
-    >
-
-        <option value="NLCIL">
-            NLCIL
-        </option>
-
-        <option value="NTPL">
-    NTPL
-</option>
-
-        <option value="NUPPL">
-            NUPPL
-        </option>
-
-        <option value="BTPS">
-    BTPS
-</option>
-
-    </select>
-
-</div>
+        <select
+            value={selectedCampus}
+            onChange={(e) => {
+                setSelectedCampus(e.target.value);
+                setSelectedStationId("");
+                setSelectedBuildingName("");
+                setReportData([]);
+                setPgtCalculation(null);
+            }}
+        >
+            <option value="NLCIL">NLCIL</option>
+            <option value="NTPL">NTPL</option>
+            <option value="NUPPL">NUPPL</option>
+            <option value="BTPS">BTPS</option>
+        </select>
+    </div>
+)}
 {/* BUILDING */}
 
 <div className="pgt-filter-item">
@@ -3198,8 +3192,12 @@ link.download =
     >
 
         <option value="">
-            Select Building
-        </option>
+    {pgtStationsLoading
+        ? "Loading Buildings..."
+        : pgtStations.length === 0
+            ? "No Buildings Available"
+            : "Select Building"}
+</option>
 
         {pgtStations.map((station) => (
 

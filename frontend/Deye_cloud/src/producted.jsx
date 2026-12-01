@@ -1,15 +1,37 @@
-import { Navigate } from "react-router-dom";
 
-export default function ProtectedRoute({ children }) {
+import { Navigate, useLocation } from "react-router-dom";
+import {
+    isAuthenticated,
+    getLoggedInUser
+} from "./services/authservices";
 
-  const token = localStorage.getItem("token");
+export default function ProtectedRoute({
+    children,
+    allowedRoles = []
+}) {
+    const location = useLocation();
 
-  if (!token) {
+    if (!isAuthenticated()) {
+        return <Navigate to="/" replace />;
+    }
 
-    return <Navigate to="/" />;
+    const user = getLoggedInUser();
 
-  }
+    if (!user) {
+        return <Navigate to="/" replace />;
+    }
 
-  return children;
+    if (
+        allowedRoles.length > 0 &&
+        !allowedRoles.includes(user.role)
+    ) {
+        const redirectPath =
+            user.role === "building"
+                ? "/buildings"
+                : "/dashboard";
 
+        return <Navigate to={redirectPath} replace />;
+    }
+
+    return children;
 }

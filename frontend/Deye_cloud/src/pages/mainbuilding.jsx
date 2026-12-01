@@ -188,98 +188,107 @@ const fetchWeather = async (campus) => {
   }
 
 };
-
 const liveRequestRef = useRef(false);
 
-
 const fetchLiveWeather = async () => {
+    if (liveRequestRef.current) return;
 
-  if (liveRequestRef.current) return;
+    liveRequestRef.current = true;
 
-  liveRequestRef.current = true;
+    try {
+        const token = localStorage.getItem("token");
 
-  try {
+        if (!token) {
+            throw new Error("Login token not found");
+        }
 
-    const [
-      giiRes,
-      nlcilRes,
-      ntplRes,
-      nupplRes,
-      btpsRes
-    ] = await Promise.all([
+        const headers = {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+        };
 
-      fetch(`${API_BASE}/gii/latest`),
-      fetch(`${API_BASE}/weather/NLCIL`),
-      fetch(`${API_BASE}/weather/NTPL`),
-      fetch(`${API_BASE}/weather/NUPPL`),
-      fetch(`${API_BASE}/weather/BTPS`)
+        const [
+            giiRes,
+            nlcilRes,
+            ntplRes,
+            nupplRes,
+            btpsRes
+        ] = await Promise.all([
+            fetch(`${API_BASE}/gii/latest`, { headers }),
+            fetch(`${API_BASE}/weather/NLCIL`, { headers }),
+            fetch(`${API_BASE}/weather/NTPL`, { headers }),
+            fetch(`${API_BASE}/weather/NUPPL`, { headers }),
+            fetch(`${API_BASE}/weather/BTPS`, { headers })
+        ]);
 
-    ]);
+        const responses = [
+            giiRes,
+            nlcilRes,
+            ntplRes,
+            nupplRes,
+            btpsRes
+        ];
 
-    const [
-      gii,
-      nlcil,
-      ntpl,
-      nuppl,
-      btps
-    ] = await Promise.all([
+        const failedResponse = responses.find(res => !res.ok);
 
-      giiRes.json(),
-      nlcilRes.json(),
-      ntplRes.json(),
-      nupplRes.json(),
-      btpsRes.json()
+        if (failedResponse) {
+            throw new Error(
+                `Weather API failed: ${failedResponse.status} ${failedResponse.url}`
+            );
+        }
 
-    ]);
+        const [
+            gii,
+            nlcil,
+            ntpl,
+            nuppl,
+            btps
+        ] = await Promise.all(
+            responses.map(res => res.json())
+        );
 
-    setGiiData(gii || {
-      horizontal_irradiance: 0,
-      inclined_irradiance: 0,
-      temperature: 0
-    });
+        setGiiData(gii || {
+            horizontal_irradiance: 0,
+            inclined_irradiance: 0,
+            temperature: 0
+        });
 
-    const liveWeather = {
+        const liveWeather = {
+            NLCIL: nlcil || {},
 
-      NLCIL: nlcil || {},
+            // NLCIC FTS - WMS not configured
+            NLCIC: {
+                online: false
+            },
 
-      // NLCIL FTS - WMS not configured
-      NLCIC: {
-        online: false
-      },
+            NTPL: ntpl || {},
+            NUPPL: nuppl || {},
+            BTPS: btps || {}
+        };
 
-      NTPL: ntpl || {},
-      NUPPL: nuppl || {},
-      BTPS: btps || {}
+        setWeatherData(liveWeather);
 
-    };
+        localStorage.setItem(
+            "weatherCache",
+            JSON.stringify(liveWeather)
+        );
 
-    setWeatherData(liveWeather);
+        setUpdateTime(
+            new Date().toLocaleTimeString("en-IN", {
+                hour: "2-digit",
+                minute: "2-digit",
+                second: "2-digit"
+            })
+        );
 
-    // Remove old cached TEST/RX weather data
-    localStorage.setItem(
-      "weatherCache",
-      JSON.stringify(liveWeather)
-    );
+    } catch (err) {
+        console.error("LIVE WEATHER ERROR:", err);
 
-    setUpdateTime(
-      new Date().toLocaleTimeString("en-IN", {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit"
-      })
-    );
-
-  } catch (err) {
-
-    console.log("LIVE WEATHER ERROR:", err);
-
-  } finally {
-
-    liveRequestRef.current = false;
-
-  }
-
+    } finally {
+        liveRequestRef.current = false;
+    }
 };
+
 
 // =====================================================
 // LIVE INVERTER ALERTS
