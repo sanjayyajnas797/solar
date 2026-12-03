@@ -289,47 +289,74 @@ const fetchLiveWeather = async () => {
     }
 };
 
-
 // =====================================================
 // LIVE INVERTER ALERTS
 // =====================================================
 
 const fetchAlerts = async () => {
 
-  try {
+    try {
 
-    const res = await fetch(
-      `${API_BASE}/alerts`
-    );
+        // GET LOGIN TOKEN
+        const token = localStorage.getItem("token");
 
-    if (!res.ok) {
-      throw new Error("Alert API failed");
+        if (!token) {
+            console.error("Authentication token missing");
+            setActiveAlerts([]);
+            return;
+        }
+
+        // AUTHORIZATION HEADER
+        const headers = {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+        };
+
+        // FETCH ALERTS
+        const res = await fetch(
+            `${API_BASE}/alerts`,
+            {
+                method: "GET",
+                headers
+            }
+        );
+
+        if (!res.ok) {
+
+            const errorData = await res.json().catch(() => ({}));
+
+            throw new Error(
+                errorData.message ||
+                errorData.error ||
+                `Alert API failed: ${res.status}`
+            );
+
+        }
+
+        const result = await res.json();
+
+        if (result.success) {
+
+            setActiveAlerts(
+                Array.isArray(result.alerts)
+                    ? result.alerts
+                    : []
+            );
+
+        } else {
+
+            setActiveAlerts([]);
+
+        }
+
+    } catch (err) {
+
+        console.error(
+            "Alert Fetch Error:",
+            err
+        );
+
     }
-
-    const result = await res.json();
-
-    if (result.success) {
-
-      setActiveAlerts(
-        Array.isArray(result.alerts)
-          ? result.alerts
-          : []
-      );
-
-    } else {
-
-      setActiveAlerts([]);
-
-    }
-
-  } catch (err) {
-
-    console.log(
-      "Alert Fetch Error:",
-      err
-    );
-
-  }
 
 };
 

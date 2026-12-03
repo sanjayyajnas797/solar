@@ -975,8 +975,8 @@ const NLCIL_USERS = {
         group: "TA_BUILDING"
     },
 
-    "idc@gmail.com": {
-        password: "idc",
+    "ldc@gmail.com": {
+        password: "ldc",
         group: "LDC"
     },
 
@@ -1942,7 +1942,8 @@ const testRxBuildingKeys = new Set([
 
 const capacityMap = {
 
-     "NLCILLIBRARY": 50.85,
+      "NLCILLIBRARY": 50.85,
+  "NLCILTPS2EXPSWITCHYARD":36.16,
 
     "NLCILEDUCATIONOFFICE": 23.73,
 

@@ -121,6 +121,8 @@ const res = await axios.get(
 
 const generateReport = async () => {
 
+
+
     // -------------------------------------------------
     // VALIDATION
     // -------------------------------------------------
@@ -192,6 +194,18 @@ const generateReport = async () => {
 
     try {
 
+        const token = localStorage.getItem("token");
+
+if (!token) {
+    throw new Error("Authentication token missing. Please login again.");
+}
+
+const authConfig = {
+    headers: {
+        Authorization: `Bearer ${token}`
+    }
+};
+
         // -------------------------------------------------
         // SMOOTH PROGRESS
         // -------------------------------------------------
@@ -234,14 +248,16 @@ const generateReport = async () => {
                 fromDate
             );
 
-            res = await axios.get(
-                `${API_BASE}/report/campus-pgt/${campus}`,
-                {
-                    params: {
-                        date: fromDate
-                    }
-                }
-            );
+           // ALL BUILDINGS
+res = await axios.get(
+    `${API_BASE}/report/campus-pgt/${campus}`,
+    {
+        params: {
+            date: fromDate
+        },
+        ...authConfig
+    }
+);
 
             console.log(
                 "Campus PGT Response:",
@@ -303,15 +319,17 @@ const generateReport = async () => {
                 toDate
             );
 
-            res = await axios.get(
-                `${API_BASE}/report/${building.stationId}`,
-                {
-                    params: {
-                        from: fromDate,
-                        to: toDate
-                    }
-                }
-            );
+           // INDIVIDUAL BUILDING
+res = await axios.get(
+    `${API_BASE}/report/${building.stationId}`,
+    {
+        params: {
+            from: fromDate,
+            to: toDate
+        },
+        ...authConfig
+    }
+);
 
             console.log(
                 "Individual Building Response:",
