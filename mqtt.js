@@ -417,6 +417,146 @@ function getISTDateKey(date) {
     }).format(date);
 }
 
+// =====================================================
+// PGT GHI WATCHER
+// Save first GHI >= 750 per campus per day
+// =====================================================
+
+const pgtWatcherSaved = new Set();
+
+async function checkPgtGhiWatcher(
+    campus,
+    horizontal,
+    temperature,
+    inclined,
+    mqttTimestamp,
+    source = "weather"
+) {
+    const ghi = Number(horizontal);
+
+    if (!Number.isFinite(ghi) || ghi < 750) return;
+
+    const eventTime = getDate(mqttTimestamp);
+
+    if (isNaN(eventTime.getTime())) return;
+
+    const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        hour: "2-digit",
+        hourCycle: "h23"
+    }).formatToParts(eventTime);
+
+    const hour = Number(parts.find(p => p.type === "hour").value);
+
+    if (hour < 6 || hour >= 18) return;
+
+    const eventDate = getISTDateKey(eventTime);
+
+    // Ignore old retained MQTT messages
+    if (eventDate !== getISTDateKey(new Date())) return;
+
+    const watcherKey = `${source}_${campus}_${eventDate}`;
+
+    if (pgtWatcherSaved.has(watcherKey)) return;
+
+    pgtWatcherSaved.add(watcherKey);
+
+    try {
+        if (source === "gii") {
+            const existing = await db.query(`
+                SELECT 1
+                FROM gii_weather_logs
+                WHERE is_pgt_start = TRUE
+                  AND (
+                    TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+                    AT TIME ZONE 'Asia/Kolkata'
+                  )::date = $1::date
+                LIMIT 1
+            `, [eventDate]);
+
+            if (existing.rows.length > 0) return;
+
+            await db.query(`
+                INSERT INTO gii_weather_logs
+                (
+                    horizontal_irradiance,
+                    inclined_irradiance,
+                    temperature,
+                    mqtt_timestamp,
+                    horizontal_cumulative,
+                    inclined_cumulative,
+                    is_pgt_start
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, TRUE)
+            `, [
+                ghi,
+                Number(inclined) || 0,
+                Number(temperature) || 0,
+                eventTime.getTime(),
+                Number(giiCalculation.horizontalCumulative) || 0,
+                Number(giiCalculation.inclinedCumulative) || 0
+            ]);
+
+        } else {
+            const memory = weatherCalculation[campus];
+
+            if (!memory) {
+                throw new Error(`Missing weather memory: ${campus}`);
+            }
+
+            const existing = await db.query(`
+                SELECT 1
+                FROM weather_logs
+                WHERE UPPER(TRIM(campus)) = $1
+                  AND is_pgt_start = TRUE
+                  AND (
+                    TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+                    AT TIME ZONE 'Asia/Kolkata'
+                  )::date = $2::date
+                LIMIT 1
+            `, [campus, eventDate]);
+
+            if (existing.rows.length > 0) return;
+
+            await db.query(`
+                INSERT INTO weather_logs
+                (
+                    campus,
+                    irradiance,
+                    inclined_irradiance,
+                    temperature,
+                    mqtt_timestamp,
+                    cumulative_irradiance,
+                    inclined_cumulative,
+                    is_pgt_start
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+            `, [
+                campus,
+                ghi,
+                Number(inclined) || 0,
+                Number(temperature) || 0,
+                eventTime.getTime(),
+                Number(memory.cumulativeEnergy) || 0,
+                Number(memory.inclinedCumulative) || 0
+            ]);
+        }
+
+        console.log("🌞 PGT GHI WATCHER SAVED", {
+            campus,
+            date: eventDate,
+            time: eventTime.toISOString(),
+            GHI: ghi,
+            GII: Number(inclined) || 0,
+            temperature: Number(temperature) || 0
+        });
+
+    } catch (err) {
+        pgtWatcherSaved.delete(watcherKey);
+        console.error("❌ PGT GHI WATCHER ERROR:", err.message);
+    }
+}
+
 
 // =====================================================
 // RESTORE TODAY CUMULATIVE FROM DATABASE
@@ -1396,6 +1536,29 @@ if (topic === "test/rx") {
         testRxBuffer.temperature = temperature;
         testRxBuffer.horizontalReady = true;
         testRxBuffer.mqttTimestamp = mqttTimestamp;
+
+        const testInclined =
+    Number(
+        testRxBuffer.inclined ??
+        latestWeather.NLCIL?.inclinedIrradiance ??
+        0
+    );
+
+void checkPgtGhiWatcher(
+    "NLCIL",
+    horizontal,
+    temperature,
+    testInclined,
+    mqttTimestamp
+);
+
+void checkPgtGhiWatcher(
+    "NLCIC",
+    horizontal,
+    temperature,
+    testInclined,
+    mqttTimestamp
+);
     }
 
     // -----------------------------------------
@@ -1500,6 +1663,16 @@ if (topic === "nuppl/rx") {
         lastUpdate: Date.now()
     };
 
+    if (status.Param_1 !== undefined) {
+    void checkPgtGhiWatcher(
+        "NUPPL",
+        latestWeather.NUPPL.irradiance,
+        latestWeather.NUPPL.temperature,
+        latestWeather.NUPPL.inclinedIrradiance,
+        mqttTimestamp
+    );
+}
+
 
     // Param_1 + Param_2 + Param_3 values merge ஆன பிறகு
     // ஒரே ஒரு முறை cumulative calculation
@@ -1567,7 +1740,16 @@ if (topic === "ntpl/rx") {
         lastUpdate:
             Date.now()
     };
-
+ 
+     if (status.Param_1 !== undefined) {
+    void checkPgtGhiWatcher(
+        "NTPL",
+        latestWeather.NTPL.irradiance,
+        latestWeather.NTPL.temperature,
+        latestWeather.NTPL.inclinedIrradiance,
+        mqttTimestamp
+    );
+}
 
     // =========================================
     // PROCESS NTPL WEATHER
@@ -1626,6 +1808,17 @@ if (topic === "library/rx") {
     giiStatus.horizontal_irradiance = horizontal;
     giiStatus.temperature = temperature;
     giiStatus.lastUpdate = Date.now();
+
+    if (status.Param_1 !== undefined) {
+    void checkPgtGhiWatcher(
+        "LIBRARY",
+        horizontal,
+        temperature,
+        giiStatus.inclined_irradiance,
+        mqttTimestamp,
+        "gii"
+    );
+}
 
     // Existing calculation memory
     giiCalculation.latestHorizontal =
@@ -1742,6 +1935,15 @@ if (topic === "rajashthan/rx") {
             Date.now()
     };
 
+     if (status.Param_1 !== undefined) {
+    void checkPgtGhiWatcher(
+        "BTPS",
+        latestWeather.BTPS.irradiance,
+        latestWeather.BTPS.temperature,
+        latestWeather.BTPS.inclinedIrradiance,
+        mqttTimestamp
+    );
+}
 
     // =========================================
     // Param_1 + Param_2 + Param_3

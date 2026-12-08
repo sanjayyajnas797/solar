@@ -1896,7 +1896,11 @@ async function getPgtInverterEnergy(stationId, date) {
 
       
 
-        return pgtData;
+     // Keep original 15-minute rows unchanged.
+// Also retain raw inverter readings for exact watcher time.
+pgtData.rawData = rawData;
+
+return pgtData;
 
     }
     catch (err) {
@@ -2241,6 +2245,9 @@ async function getPgtReport(
 
 const filteredInverterData =
     inverterData;
+
+    const rawInverterData =
+    inverterData.rawData || [];
             
 // =================================================
 // CHECK INVERTER DATA AVAILABLE
@@ -2301,7 +2308,8 @@ const weatherResult = useTestRx
             irradiance AS horizontal_irradiance,
             inclined_irradiance,
             temperature,
-            inclined_cumulative
+            inclined_cumulative,
+                is_pgt_start
 
         FROM weather_logs
 
@@ -2327,7 +2335,8 @@ const weatherResult = useTestRx
             horizontal_irradiance,
             inclined_irradiance,
             temperature,
-            inclined_cumulative
+            inclined_cumulative,
+                is_pgt_start
 
         FROM gii_weather_logs
 
@@ -2391,7 +2400,9 @@ console.log(
                         ? Number(
                             row.inclined_cumulative
                         )
-                        : null
+                        : null,
+                        isPgtStart:
+    row.is_pgt_start === true
 
             }));
 
@@ -3092,6 +3103,58 @@ const totalAcEnergyGenerated =
 
                 : null;
 
+        
+        // =====================================================
+        // ADD GHI WATCHER RECORDS TO PGT REPORT
+        // ADD THIS AFTER ALL EXISTING CALCULATIONS
+        // =====================================================
+
+        const watcherRows = weatherData
+            .filter(row => row.isPgtStart === true)
+            .map(row => {
+
+                const watcherTime =
+                    row.time.split(" ")[1].substring(0, 5);
+
+                return {
+                    date: date,
+
+                    time: watcherTime,
+
+                    ghi: row.ghi,
+                    gii: row.gii,
+                    moduleTemp: row.moduleTemp,
+
+                    inverterEnergy: null,
+                    inverterEnergyInterval: null,
+                    inverterPowerKw: null,
+
+                    netMeterReading: null,
+                    netExportEnergyInterval: null,
+
+                    ghiIrradiationInterval: null,
+                    giiIrradiationInterval: null,
+
+                    isPgtStart: true
+                };
+            });
+
+        // Add watcher rows without duplicating same time
+        for (const watcherRow of watcherRows) {
+
+            const alreadyExists = report.some(
+                row => row.time === watcherRow.time
+            );
+
+            if (!alreadyExists) {
+                report.push(watcherRow);
+            }
+        }
+
+        // Sort report by time
+        report.sort((a, b) =>
+            a.time.localeCompare(b.time)
+        );
 
        
 
