@@ -290,69 +290,71 @@ else if (selectedCampus === "NTPL") {
 }
 
 
-
 // =========================================================
-// CHECK INVERTER DATA
+// GET REPORT ROWS FROM API RESPONSE
 // =========================================================
 
-const rows = Array.isArray(res.data.rows)
+const rows = Array.isArray(res?.data?.rows)
     ? res.data.rows
-    : [];
+    : Array.isArray(res?.data)
+        ? res.data
+        : [];
 
-const inverterDataAvailable =
-    res.data.inverterDataAvailable !== false &&
-    rows.length > 0;
+// =========================================================
+// CHECK WATCHER + INVERTER DATA
+// =========================================================
 
-if (!inverterDataAvailable) {
-
-    console.log(
-        "NO INVERTER DATA FOR SELECTED BUILDING/DATE/TIME"
-    );
-
-    setReportData([]);
-
-    setTotals({
-        inverterEnergyInterval: null,
-        netExportEnergyInterval: null,
-        poaIrradiationInterval: null
-    });
-
-    setPgtCalculation(null);
-
-   setNoDataMessage(
-    "No inverter data available for the selected building/date/time."
+const hasWatcherRow = rows.some(row =>
+    row.isPgtStart === true ||
+    row.is_pgt_start === true
 );
 
-clearInterval(progressTimer);
-
-setProgress(100);
-
-setTimeout(() => {
-    setLoading(false);
-}, 500);
-
-return;
-}
+const hasInverterRows = rows.some(row =>
+    row.inverterEnergy !== null &&
+    row.inverterEnergy !== undefined
+);
 
 // =========================================================
-// DATA AVAILABLE
+// UPDATE REPORT DATA
 // =========================================================
-
-setNoDataMessage("");
 
 setReportData(rows);
 
 setTotals(
-    res.data.totals || {}
+    res?.data?.totals || {}
 );
 
 setPgtCalculation(
-    res.data.pgtCalculation || null
+    res?.data?.pgtCalculation || null
 );
+
+// =========================================================
+// NO DATA MESSAGE
+// =========================================================
+
+if (rows.length === 0) {
+
+    setNoDataMessage(
+        "No inverter data or PGT watcher record available for the selected date."
+    );
+
+} else if (!hasInverterRows && hasWatcherRow) {
+
+    setNoDataMessage(
+        "PGT test started. Inverter data is not available yet."
+    );
+
+} else {
+
+    setNoDataMessage("");
+}
+
+// =========================================================
+// COMPLETE REPORT LOADING
+// =========================================================
 
 clearInterval(progressTimer);
 
-// Smoothly complete 90 -> 100
 setProgress(100);
 
 setTimeout(() => {
@@ -402,66 +404,39 @@ setTimeout(() => {
 
     };
 
-// =========================================================
-// PGT CALCULATION FROM BACKEND
+ // =========================================================
+// PGT PREVIEW CALCULATION
+// SAME LOGIC AS EXCEL REPORT
 // =========================================================
 
 const previewInstalledCapacity =
-    pgtCalculation?.installedDcCapacity !== null &&
-    pgtCalculation?.installedDcCapacity !== undefined
-        ? Number(pgtCalculation.installedDcCapacity)
-        : null;
+    Number(pgtCalculation?.installedDcCapacity) || 0;
 
 const previewInitialEnergy =
-    pgtCalculation?.initialInverterEnergy !== null &&
-    pgtCalculation?.initialInverterEnergy !== undefined
+    pgtCalculation?.initialInverterEnergy != null
         ? Number(pgtCalculation.initialInverterEnergy)
         : null;
 
 const previewFinalEnergy =
-    pgtCalculation?.finalInverterEnergy !== null &&
-    pgtCalculation?.finalInverterEnergy !== undefined
+    pgtCalculation?.finalInverterEnergy != null
         ? Number(pgtCalculation.finalInverterEnergy)
         : null;
 
 const previewTotalAC =
-    pgtCalculation?.totalAcEnergyGenerated !== null &&
-    pgtCalculation?.totalAcEnergyGenerated !== undefined
-        ? Number(pgtCalculation.totalAcEnergyGenerated)
+    previewInitialEnergy !== null && previewFinalEnergy !== null
+        ? previewFinalEnergy - previewInitialEnergy
         : null;
 
- const previewDifferentialEnergy =
-    pgtCalculation?.differentialEnergy !== null &&
-    pgtCalculation?.differentialEnergy !== undefined
+const previewDifferentialEnergy =
+    pgtCalculation?.differentialEnergy != null
         ? Number(pgtCalculation.differentialEnergy)
-        : 0;       
-
-const previewReferenceYield =
-    pgtCalculation?.referenceYield !== null &&
-    pgtCalculation?.referenceYield !== undefined
-        ? Number(pgtCalculation.referenceYield)
-        : null;
-
-const previewFinalYield =
-    pgtCalculation?.finalYield !== null &&
-    pgtCalculation?.finalYield !== undefined
-        ? Number(pgtCalculation.finalYield)
-        : null;
-
-const previewPerformanceRatio =
-    pgtCalculation?.performanceRatio !== null &&
-    pgtCalculation?.performanceRatio !== undefined
-        ? Number(pgtCalculation.performanceRatio)
-        : null;
+        : 0;
 
 const previewGuaranteedPR =
-    pgtCalculation?.guaranteedPr !== null &&
-    pgtCalculation?.guaranteedPr !== undefined
+    pgtCalculation?.guaranteedPr != null
         ? Number(pgtCalculation.guaranteedPr)
-        : null;
+        : 75;
 
-const previewPgtResult =
-    pgtCalculation?.pgtResult || "-";
 
     // =========================================================
 // PGT START / END INDEX
@@ -547,9 +522,19 @@ const pgtEndIndex =
 // PGT ROWS - START TO END
 // =========================================================
 
+// =========================================================
+// PGT ROWS - START TO END
+// EXCLUDE WATCHER ROW FROM 15-MINUTE CALCULATIONS
+// =========================================================
+
 const pgtCalculationRows =
     pgtStartIndex >= 0 && pgtEndIndex >= pgtStartIndex
-        ? reportData.slice(pgtStartIndex, pgtEndIndex + 1)
+        ? reportData
+            .slice(pgtStartIndex, pgtEndIndex + 1)
+            .filter(row =>
+                row.isPgtStart !== true &&
+                row.is_pgt_start !== true
+            )
         : [];
 
 // =========================================================
@@ -609,6 +594,86 @@ const totalPoaGii = pgtCalculationRows.reduce(
     },
     0
 );
+
+
+// =========================================================
+// PGT PREVIEW REFERENCE YIELD
+// SAME AS EXCEL K COLUMN SUM BETWEEN START AND END
+// EXCLUDE WATCHER ROW
+// =========================================================
+
+const previewPgtGiiTotal =
+    pgtStartIndex >= 0 && pgtEndIndex >= pgtStartIndex
+        ? reportData
+            .slice(pgtStartIndex, pgtEndIndex + 1)
+            .reduce((sum, row) => {
+
+                if (
+                    row.isPgtStart === true ||
+                    row.is_pgt_start === true
+                ) {
+                    return sum;
+                }
+
+                const interval =
+                    row.giiIrradiationInterval;
+
+                return sum + (
+                    interval != null &&
+                    Number.isFinite(Number(interval))
+                        ? Number(interval)
+                        : 0
+                );
+
+            }, 0)
+        : 0;
+
+const previewReferenceYield =
+    previewPgtGiiTotal > 0
+        ? previewPgtGiiTotal / 1000
+        : null;
+
+
+// =========================================================
+// FINAL YIELD
+// (TOTAL AC - DIFFERENTIAL) / INSTALLED CAPACITY
+// =========================================================
+
+const previewFinalYield =
+    previewTotalAC !== null &&
+    previewInstalledCapacity > 0
+        ? (
+            previewTotalAC - previewDifferentialEnergy
+        ) / previewInstalledCapacity
+        : null;
+
+
+// =========================================================
+// PERFORMANCE RATIO
+// (FINAL YIELD / REFERENCE YIELD) * 100
+// =========================================================
+
+const previewPerformanceRatio =
+    previewFinalYield !== null &&
+    previewReferenceYield !== null &&
+    previewReferenceYield > 0
+        ? (
+            previewFinalYield /
+            previewReferenceYield
+        ) * 100
+        : null;
+
+
+// =========================================================
+// PGT RESULT
+// =========================================================
+
+const previewPgtResult =
+    previewPerformanceRatio !== null
+        ? previewPerformanceRatio >= previewGuaranteedPR
+            ? "PASS"
+            : "FAIL"
+        : "PENDING";
 
    
 
@@ -2520,73 +2585,126 @@ if (index === 1 || index === 2) {
         );
 
 
-         // =====================================================
+// =====================================================
 // APPLY EXCEL FORMULAS TO PGT CALCULATION
+// EXCEL FORMULA AND CACHED RESULT MUST MATCH
 // =====================================================
 
 // -----------------------------------------------------
-// REFERENCE YIELD
-// CUMULATIVE PGT PERIOD GII / 1000
-// DISPLAY = 2 DECIMAL PLACES
+// SAFE NUMBER CONVERSION
+// -----------------------------------------------------
+
+const getValidNumber = (value) => {
+    if (
+        value === null ||
+        value === undefined ||
+        value === ""
+    ) {
+        return null;
+    }
+
+    const number = Number(value);
+
+    return Number.isFinite(number)
+        ? number
+        : null;
+};
+
+// -----------------------------------------------------
+// GET VALUES FROM THE SAME EXCEL DATA ROWS
+// -----------------------------------------------------
+
+const startInverterEnergy =
+    pgtStartIndex >= 0
+        ? getValidNumber(
+            excelReportData[pgtStartIndex]?.inverterEnergy
+        )
+        : null;
+
+const endInverterEnergy =
+    pgtEndIndex >= 0
+        ? getValidNumber(
+            excelReportData[pgtEndIndex]?.inverterEnergy
+        )
+        : null;
+
+const installedCapacityValue =
+    getValidNumber(installedCapacity);
+
+const differentialEnergyValue =
+    getValidNumber(differentialEnergy) ?? 0;
+
+// -----------------------------------------------------
+// 1. REFERENCE YIELD
+// SUM OF POA GII INTERVAL / 1000
+// SAME AS EXCEL K COLUMN FORMULA
+// -----------------------------------------------------
+
+let referenceYieldValue = null;
+
+if (
+    pgtStartExcelRow !== null &&
+    pgtEndExcelRow !== null &&
+    pgtEndIndex >= pgtStartIndex
+) {
+
+    referenceYieldValue =
+        excelReportData
+            .slice(pgtStartIndex, pgtEndIndex + 1)
+            .reduce((sum, row, index) => {
+
+                const interval =
+                    getValidNumber(
+                        row.giiIrradiationInterval
+                    );
+
+                return sum + (interval ?? 0);
+
+            }, 0) / 1000;
+
+    const referenceYieldCell =
+        worksheet.getCell(referenceYieldRow, 10);
+
+    referenceYieldCell.value = {
+        formula:
+            `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})/1000`,
+        result: referenceYieldValue
+    };
+
+    referenceYieldCell.numFmt = "0.00";
+
+} else {
+
+    worksheet.getCell(
+        referenceYieldRow,
+        10
+    ).value = null;
+
+}
+
+// -----------------------------------------------------
+// 2. INITIAL INVERTER ENERGY
 // -----------------------------------------------------
 
 if (
     pgtStartExcelRow !== null &&
-    pgtEndExcelRow !== null
+    startInverterEnergy !== null
 ) {
-
-    const referenceYieldCell =
-        worksheet.getCell(
-            referenceYieldRow,
-            10
-        );
-
-
-referenceYieldCell.value = {
-    formula:
-        `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})/1000`,
-
-    result:
-        excelReportData
-            .slice(pgtStartIndex, pgtEndIndex + 1)
-            .reduce(
-                (sum, row) =>
-                    sum + (
-                        row.giiIrradiationInterval != null
-                            ? Number(row.giiIrradiationInterval)
-                            : 0
-                    ),
-                0
-            ) / 1000
-};
-
-
-    // Display only 2 decimal places
-    referenceYieldCell.numFmt = "0.00";
-}
-
-
-// -----------------------------------------------------
-// INITIAL INVERTER ENERGY
-// G COLUMN = INVERTER ENERGY (kWh)
-// PGT START ROW = GHI FIRST CROSSES 750
-// -----------------------------------------------------
-
-if (pgtStartExcelRow !== null) {
 
     worksheet.getCell(
         initialEnergyRow,
         10
     ).value = {
-        formula:
-            `G${pgtStartExcelRow}`,
-
-        result:
-            initialInverterEnergy !== null &&
-            initialInverterEnergy !== undefined
-                ? Number(initialInverterEnergy)
-                : 0
+        formula: `G${pgtStartExcelRow}`,
+        result: startInverterEnergy
     };
+
+} else {
+
+    worksheet.getCell(
+        initialEnergyRow,
+        10
+    ).value = null;
 
 }
 
@@ -2595,28 +2713,29 @@ worksheet.getCell(
     10
 ).numFmt = "0.00";
 
-
 // -----------------------------------------------------
-// FINAL INVERTER ENERGY
-// G COLUMN = INVERTER ENERGY (kWh)
-// PGT END ROW = TEST END
+// 3. FINAL INVERTER ENERGY
 // -----------------------------------------------------
 
-if (pgtEndExcelRow !== null) {
+if (
+    pgtEndExcelRow !== null &&
+    endInverterEnergy !== null
+) {
 
     worksheet.getCell(
         finalEnergyRow,
         10
     ).value = {
-        formula:
-            `G${pgtEndExcelRow}`,
-
-        result:
-            finalInverterEnergy !== null &&
-            finalInverterEnergy !== undefined
-                ? Number(finalInverterEnergy)
-                : 0
+        formula: `G${pgtEndExcelRow}`,
+        result: endInverterEnergy
     };
+
+} else {
+
+    worksheet.getCell(
+        finalEnergyRow,
+        10
+    ).value = null;
 
 }
 
@@ -2625,148 +2744,185 @@ worksheet.getCell(
     10
 ).numFmt = "0.00";
 
-
 // -----------------------------------------------------
-// TOTAL AC ENERGY GENERATED
-// FINAL INVERTER ENERGY - INITIAL INVERTER ENERGY
+// 4. TOTAL AC ENERGY
+// FINAL ENERGY - INITIAL ENERGY
 // -----------------------------------------------------
 
-const totalAcCell = worksheet.getCell(
-    totalAcRow,
-    10
-);
+let totalAcValue = null;
 
 if (
-    pgtStartExcelRow !== null &&
-    pgtEndExcelRow !== null &&
-    pgtEndExcelRow > pgtStartExcelRow
+    startInverterEnergy !== null &&
+    endInverterEnergy !== null
 ) {
 
-    totalAcCell.value = {
+    totalAcValue =
+        endInverterEnergy - startInverterEnergy;
+
+    worksheet.getCell(
+        totalAcRow,
+        10
+    ).value = {
         formula:
             `J${finalEnergyRow}-J${initialEnergyRow}`,
-
-        result:
-            initialInverterEnergy !== null &&
-            initialInverterEnergy !== undefined &&
-            finalInverterEnergy !== null &&
-            finalInverterEnergy !== undefined
-                ? Number(
-                    (
-                        Number(finalInverterEnergy) -
-                        Number(initialInverterEnergy)
-                    ).toFixed(2)
-                )
-                : 0
+        result: totalAcValue
     };
 
 } else {
 
-    totalAcCell.value = null;
+    worksheet.getCell(
+        totalAcRow,
+        10
+    ).value = null;
 
 }
 
-totalAcCell.numFmt = "0.00";
-
-
-
+worksheet.getCell(
+    totalAcRow,
+    10
+).numFmt = "0.00";
 
 // -----------------------------------------------------
-// DIFFERENTIAL ENERGY
-// MANUAL VALUE FOR NOW
+// 5. DIFFERENTIAL ENERGY
 // -----------------------------------------------------
 
 worksheet.getCell(
     differentialEnergyRow,
     10
-).value = differentialEnergy;
+).value = differentialEnergyValue;
 
+worksheet.getCell(
+    differentialEnergyRow,
+    10
+).numFmt = "0.00";
 
 // -----------------------------------------------------
-// FINAL YIELD
-// (TOTAL AC - DIFFERENTIAL) / INSTALLED DC
+// 6. FINAL YIELD
+// (TOTAL AC - DIFFERENTIAL ENERGY) / INSTALLED CAPACITY
 // -----------------------------------------------------
 
-// -----------------------------------------------------
-// FINAL YIELD
-// (TOTAL AC - DIFFERENTIAL) / INSTALLED DC CAPACITY
-// -----------------------------------------------------
+let calculatedFinalYield = null;
 
 if (
-    installedCapacityRow !== null &&
-    totalAcRow !== null &&
-    differentialEnergyRow !== null
+    totalAcValue !== null &&
+    installedCapacityValue !== null &&
+    installedCapacityValue > 0
 ) {
+
+    calculatedFinalYield =
+        (
+            totalAcValue -
+            differentialEnergyValue
+        ) / installedCapacityValue;
+
     worksheet.getCell(
         finalYieldRow,
         10
     ).value = {
         formula:
             `(J${totalAcRow}-J${differentialEnergyRow})/J${installedCapacityRow}`,
-        result:
-            finalYield !== null
-                ? Number(finalYield)
-                : 0
+        result: calculatedFinalYield
     };
+
+} else {
 
     worksheet.getCell(
         finalYieldRow,
         10
-    ).numFmt = "0.00";
+    ).value = null;
+
 }
 
+worksheet.getCell(
+    finalYieldRow,
+    10
+).numFmt = "0.00";
 
 // -----------------------------------------------------
-// PERFORMANCE RATIO
-// (FINAL YIELD / REFERENCE YIELD) × 100
+// 7. PERFORMANCE RATIO
+// (FINAL YIELD / REFERENCE YIELD) * 100
 // -----------------------------------------------------
+
+let calculatedPerformanceRatio = null;
 
 if (
-    finalYieldRow !== null &&
-    referenceYieldRow !== null
+    calculatedFinalYield !== null &&
+    referenceYieldValue !== null &&
+    referenceYieldValue > 0
 ) {
+
+    calculatedPerformanceRatio =
+        (
+            calculatedFinalYield /
+            referenceYieldValue
+        ) * 100;
+
     worksheet.getCell(
         performanceRatioRow,
         10
     ).value = {
         formula:
             `(J${finalYieldRow}/J${referenceYieldRow})*100`,
-        result:
-            performanceRatio !== null
-                ? Number(performanceRatio)
-                : 0
+        result: calculatedPerformanceRatio
     };
+
+} else {
 
     worksheet.getCell(
         performanceRatioRow,
         10
-    ).numFmt = "0.00";
+    ).value = null;
+
 }
 
+worksheet.getCell(
+    performanceRatioRow,
+    10
+).numFmt = "0.00";
+
 // -----------------------------------------------------
-// GUARANTEED PR
+// 8. GUARANTEED PR
 // -----------------------------------------------------
+
+const guaranteedPRValue =
+    getValidNumber(guaranteedPR) ?? 75;
 
 worksheet.getCell(
     guaranteedPrRow,
     10
-).value =
-    guaranteedPR !== null &&
-    guaranteedPR !== undefined
-        ? Number(guaranteedPR)
-        : 75;
+).value = guaranteedPRValue;
 
+worksheet.getCell(
+    guaranteedPrRow,
+    10
+).numFmt = "0.00";
 
 // -----------------------------------------------------
-// PGT RESULT
-// PR >= GUARANTEED PR => PASS
-// PR < GUARANTEED PR  => FAIL
+// 9. PGT RESULT
+// PR >= GUARANTEED PR = PASS
+// PR < GUARANTEED PR = FAIL
 // -----------------------------------------------------
+
+let calculatedPgtResult = "PENDING";
+
+if (calculatedPerformanceRatio !== null) {
+
+    calculatedPgtResult =
+        calculatedPerformanceRatio >= guaranteedPRValue
+            ? "PASS"
+            : "FAIL";
+
+}
 
 worksheet.getCell(
     pgtResultRow,
     10
-).value = pgtResult;
+).value = {
+    formula:
+        `IF(J${performanceRatioRow}>=J${guaranteedPrRow},"PASS","FAIL")`,
+    result: calculatedPgtResult
+};
+
         // =========================================================
         // ALIGNMENT FOR DATA TABLE
         // =========================================================
@@ -3411,7 +3567,8 @@ link.download =
 
                                            <tr
     key={index}
-   className={
+  className={
+    row.isPgtStart === true ||
     normalizePgtTime(row.time) === pgtStartTime ||
     normalizePgtTime(row.time) === pgtEndTime
         ? "pgt-start-end-row"
@@ -3771,13 +3928,12 @@ link.download =
         kWh/kWp
     </div>
 
-    <strong>
-        {pgtCalculation?.finalYield !== null &&
-         pgtCalculation?.finalYield !== undefined
-            ? Number(pgtCalculation.finalYield).toFixed(2)
-            : "-"
-        }
-    </strong>
+   <strong>
+    {previewFinalYield !== null
+        ? previewFinalYield.toFixed(2)
+        : "-"
+    }
+</strong>
 </div>
 
 
@@ -3793,13 +3949,12 @@ link.download =
         %
     </div>
 
-    <strong>
-        {pgtCalculation?.performanceRatio !== null &&
-         pgtCalculation?.performanceRatio !== undefined
-            ? Number(pgtCalculation.performanceRatio).toFixed(2)
-            : "-"
-        }
-    </strong>
+  <strong>
+    {previewPerformanceRatio !== null
+        ? previewPerformanceRatio.toFixed(2)
+        : "-"
+    }
+</strong>
 
 </div>
 
@@ -3836,9 +3991,9 @@ link.download =
 
     <div></div>
 
-    <strong>
-        {pgtCalculation?.pgtResult || "PENDING"}
-    </strong>
+   <strong>
+    {previewPgtResult}
+</strong>
 
 </div>
 

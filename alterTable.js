@@ -1,31 +1,78 @@
 
 const db = require("./db");
 
-async function addPgtWatcherColumns() {
+async function checkBothWatchers() {
     try {
-        console.log("PGT Watcher column migration started...");
+        console.log("========== BOTH MQTT WATCHER CHECK ==========");
 
-        await db.query(`
-            ALTER TABLE weather_logs
-            ADD COLUMN IF NOT EXISTS
-            is_pgt_start BOOLEAN NOT NULL DEFAULT FALSE;
+        // =========================================
+        // 1. TEST/RX - NLCIL & NLCIC
+        // Table: weather_logs
+        // =========================================
+
+        console.log("\n========== TEST/RX WATCHER RECORDS ==========");
+
+        const testRows = await db.query(`
+            SELECT
+                campus,
+                TO_CHAR(
+                    TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+                    AT TIME ZONE 'Asia/Kolkata',
+                    'YYYY-MM-DD HH24:MI:SS'
+                ) AS watcher_time,
+                irradiance AS ghi,
+                inclined_irradiance AS gii,
+                temperature,
+                is_pgt_start
+            FROM weather_logs
+            WHERE is_pgt_start = TRUE
+              AND UPPER(TRIM(campus)) IN ('NLCIL', 'NLCIC')
+            ORDER BY mqtt_timestamp DESC
+            LIMIT 30;
         `);
 
-        console.log("weather_logs column checked successfully.");
+        console.table(testRows.rows);
 
-        await db.query(`
-            ALTER TABLE gii_weather_logs
-            ADD COLUMN IF NOT EXISTS
-            is_pgt_start BOOLEAN NOT NULL DEFAULT FALSE;
+        // =========================================
+        // 2. LIBRARY/RX
+        // Table: gii_weather_logs
+        // =========================================
+
+        console.log("\n========== LIBRARY/RX WATCHER RECORDS ==========");
+
+        const libraryRows = await db.query(`
+            SELECT
+                TO_CHAR(
+                    TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+                    AT TIME ZONE 'Asia/Kolkata',
+                    'YYYY-MM-DD HH24:MI:SS'
+                ) AS watcher_time,
+                horizontal_irradiance AS ghi,
+                inclined_irradiance AS gii,
+                temperature,
+                is_pgt_start
+            FROM gii_weather_logs
+            WHERE is_pgt_start = TRUE
+            ORDER BY mqtt_timestamp DESC
+            LIMIT 30;
         `);
 
-        console.log("gii_weather_logs column checked successfully.");
+        console.table(libraryRows.rows);
 
-        console.log("PGT WATCHER MIGRATION COMPLETED SUCCESSFULLY!");
+        // =========================================
+        // 3. SUMMARY
+        // =========================================
+
+        console.log("\n========== WATCHER SUMMARY ==========");
+
+        console.log("TEST/RX records:", testRows.rowCount);
+        console.log("LIBRARY/RX records:", libraryRows.rowCount);
+
+        console.log("\nBOTH MQTT WATCHER CHECK COMPLETED!");
 
     } catch (error) {
-        console.error("PGT MIGRATION ERROR:", error.message);
-        process.exitCode = 1;
+        console.error("WATCHER CHECK ERROR:", error.message);
+
     } finally {
         if (typeof db.end === "function") {
             await db.end();
@@ -33,4 +80,4 @@ async function addPgtWatcherColumns() {
     }
 }
 
-addPgtWatcherColumns();
+checkBothWatchers();

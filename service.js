@@ -2189,7 +2189,6 @@ async function getNLCILBuildingByStationId(stationId) {
             "NLCIL"
     };
 }
-
 // =====================================================
 // PGT COMBINED REPORT
 // =====================================================
@@ -2219,19 +2218,14 @@ async function getPgtReport(
                 buildingName
             );
 
-
         if (
             installedDcCapacity === null ||
             installedDcCapacity <= 0
         ) {
-
             throw new Error(
                 `Installed DC capacity not configured for ${buildingName}`
             );
         }
-
-
-      
 
         // =================================================
         // 1. GET SELECTED BUILDING INVERTER DATA
@@ -2243,122 +2237,102 @@ async function getPgtReport(
                 date
             );
 
-const filteredInverterData =
-    inverterData;
+        const filteredInverterData =
+            inverterData;
 
-    const rawInverterData =
-    inverterData.rawData || [];
-            
-// =================================================
-// CHECK INVERTER DATA AVAILABLE
-// =================================================
+        const rawInverterData =
+            inverterData.rawData || [];
 
-if (
-    !Array.isArray(filteredInverterData) ||
-    filteredInverterData.length === 0
-) {
-    
-   
+        // =================================================
+        // CHECK INVERTER DATA AVAILABLE
+        // =================================================
 
-    return {
-        station: {
-            stationId: Number(stationId),
-            buildingName: buildingName,
-            campus: "NLCIL",
-            installedDcCapacity: installedDcCapacity
-        },
+        const hasInverterData =
+            Array.isArray(filteredInverterData) &&
+            filteredInverterData.length > 0;
 
-        rows: [],
-
-        totals: {
-            inverterEnergyInterval: null,
-            netExportEnergyInterval: null,
-            poaIrradiationInterval: null
-        },
-
-        pgtCalculation: null,
-
-        // IMPORTANT
-        inverterDataAvailable: false
-    };
-}
+        const safeInverterData = hasInverterData
+            ? filteredInverterData
+            : [];
 
         // =================================================
         // 2. GET COMMON GHI / GII / WEATHER DATA
-        //
-        // SAME WEATHER DATA FOR ALL NLCIL BUILDINGS
         // =================================================
 
-       
-const useTestRx =
-    testRxBuildingKeys.has(
-        normalizeBuildingName(buildingName)
-    );
+        const useTestRx =
+            testRxBuildingKeys.has(
+                normalizeBuildingName(buildingName)
+            );
 
-const weatherResult = useTestRx
-    ? await db.query(
-        `
-        SELECT
-            to_char(
-                to_timestamp(mqtt_timestamp / 1000.0)
-                    AT TIME ZONE 'Asia/Kolkata',
-                'YYYY-MM-DD HH24:MI:SS'
-            ) AS time,
+        const weatherResult = useTestRx
+            ? await db.query(
+                `
+                SELECT
+                    to_char(
+                        to_timestamp(mqtt_timestamp / 1000.0)
+                            AT TIME ZONE 'Asia/Kolkata',
+                        'YYYY-MM-DD HH24:MI:SS'
+                    ) AS time,
 
-            irradiance AS horizontal_irradiance,
-            inclined_irradiance,
-            temperature,
-            inclined_cumulative,
-                is_pgt_start
+                    irradiance AS horizontal_irradiance,
+                    inclined_irradiance,
+                    temperature,
+                    inclined_cumulative,
+                    is_pgt_start
 
-        FROM weather_logs
+                FROM weather_logs
 
-        WHERE UPPER(TRIM(campus)) = 'NLCIL'
-          AND DATE(
-              to_timestamp(mqtt_timestamp / 1000.0)
-                  AT TIME ZONE 'Asia/Kolkata'
-          ) = $1::date
+                WHERE UPPER(TRIM(campus)) = 'NLCIL'
+                  AND DATE(
+                      to_timestamp(mqtt_timestamp / 1000.0)
+                          AT TIME ZONE 'Asia/Kolkata'
+                  ) = $1::date
 
-        ORDER BY mqtt_timestamp ASC;
-        `,
-        [date]
-    )
-    : await db.query(
-        `
-        SELECT
-            to_char(
-                created_at
-                    AT TIME ZONE 'Asia/Kolkata',
-                'YYYY-MM-DD HH24:MI:SS'
-            ) AS time,
+                ORDER BY mqtt_timestamp ASC;
+                `,
+                [date]
+            )
+            : await db.query(
+                `
+                SELECT
+                    to_char(
+                        COALESCE(
+                            to_timestamp(mqtt_timestamp / 1000.0),
+                            created_at
+                        ) AT TIME ZONE 'Asia/Kolkata',
+                        'YYYY-MM-DD HH24:MI:SS'
+                    ) AS time,
 
-            horizontal_irradiance,
-            inclined_irradiance,
-            temperature,
-            inclined_cumulative,
-                is_pgt_start
+                    horizontal_irradiance,
+                    inclined_irradiance,
+                    temperature,
+                    inclined_cumulative,
+                    is_pgt_start
 
-        FROM gii_weather_logs
+                FROM gii_weather_logs
 
-        WHERE DATE(
-            created_at
-                AT TIME ZONE 'Asia/Kolkata'
-        ) = $1::date
+                WHERE DATE(
+                    COALESCE(
+                        to_timestamp(mqtt_timestamp / 1000.0),
+                        created_at
+                    ) AT TIME ZONE 'Asia/Kolkata'
+                ) = $1::date
 
-        ORDER BY created_at ASC;
-        `,
-        [date]
-    );
+                ORDER BY COALESCE(
+                    to_timestamp(mqtt_timestamp / 1000.0),
+                    created_at
+                ) ASC;
+                `,
+                [date]
+            );
 
-const { rows } = weatherResult;
+        const { rows } = weatherResult;
 
-console.log(
-    "PGT WEATHER SOURCE:",
-    buildingName,
-    useTestRx ? "TEST/RX" : "LIBRARY/RX"
-);
-
-
+        console.log(
+            "PGT WEATHER SOURCE:",
+            buildingName,
+            useTestRx ? "TEST/RX" : "LIBRARY/RX"
+        );
 
         // =================================================
         // 3. CONVERT WEATHER DATA
@@ -2373,68 +2347,46 @@ console.log(
                 ghi:
                     row.horizontal_irradiance !== null &&
                     row.horizontal_irradiance !== undefined
-                        ? Number(
-                            row.horizontal_irradiance
-                        )
+                        ? Number(row.horizontal_irradiance)
                         : null,
 
                 gii:
                     row.inclined_irradiance !== null &&
                     row.inclined_irradiance !== undefined
-                        ? Number(
-                            row.inclined_irradiance
-                        )
+                        ? Number(row.inclined_irradiance)
                         : null,
 
                 moduleTemp:
                     row.temperature !== null &&
                     row.temperature !== undefined
-                        ? Number(
-                            row.temperature
-                        )
+                        ? Number(row.temperature)
                         : null,
 
                 inclinedCumulative:
                     row.inclined_cumulative !== null &&
                     row.inclined_cumulative !== undefined
-                        ? Number(
-                            row.inclined_cumulative
-                        )
+                        ? Number(row.inclined_cumulative)
                         : null,
-                        isPgtStart:
-    row.is_pgt_start === true
+
+                isPgtStart:
+                    row.is_pgt_start === true
 
             }));
-
-
-        // =================================================
+                    // =================================================
         // 4. COMBINE WEATHER + SELECTED INVERTER
         // =================================================
 
-        let previousInverterEnergy =
-            null;
+        let previousInverterEnergy = null;
 
         const report = [];
 
-
-        for (
-            const inverterRow
-            of filteredInverterData
-        ) {
+        for (const inverterRow of safeInverterData) {
 
             const targetTime =
-                String(
-                    inverterRow.time || ""
-                ).substring(0, 5);
+                String(inverterRow.time || "").substring(0, 5);
 
-
-            // =================================================
             // INVERTER ENERGY INTERVAL
-            // =================================================
-
-            let inverterEnergyInterval =
-                null;
-
+            let inverterEnergyInterval = null;
 
             if (
                 previousInverterEnergy !== null &&
@@ -2442,216 +2394,200 @@ console.log(
                 inverterRow.inverterEnergy !== undefined
             ) {
 
-                inverterEnergyInterval =
-                    Number(
-                        (
-                            Number(
-                                inverterRow.inverterEnergy
-                            ) -
-                            Number(
-                                previousInverterEnergy
-                            )
-                        ).toFixed(2)
-                    );
+                inverterEnergyInterval = Number(
+                    (
+                        Number(inverterRow.inverterEnergy) -
+                        Number(previousInverterEnergy)
+                    ).toFixed(2)
+                );
 
-
-                if (
-                    inverterEnergyInterval < 0
-                ) {
-
-                    inverterEnergyInterval =
-                        0;
+                if (inverterEnergyInterval < 0) {
+                    inverterEnergyInterval = 0;
                 }
             }
-
 
             previousInverterEnergy =
                 inverterRow.inverterEnergy;
 
-
-            // =================================================
             // FIND NEAREST WEATHER
-            // =================================================
+            let nearestWeather = null;
+            let minDifference = Infinity;
 
-            let nearestWeather =
-                null;
-
-            let minDifference =
-                Infinity;
-
-
-            const targetParts =
-                targetTime.split(":");
-
+            const targetParts = targetTime.split(":");
 
             const targetMinutes =
-                (
-                    Number(targetParts[0]) * 60
-                ) +
+                Number(targetParts[0]) * 60 +
                 Number(targetParts[1]);
 
+            for (const weatherRow of weatherData) {
 
-            for (
-                const weatherRow
-                of weatherData
-            ) {
-
-                if (!weatherRow.time) {
-                    continue;
-                }
-
+                if (!weatherRow.time) continue;
 
                 const weatherTime =
-                    weatherRow.time
-                        .split(" ")[1]
-                        .substring(0, 5);
+                    weatherRow.time.split(" ")[1].substring(0, 5);
 
-
-                const weatherParts =
-                    weatherTime.split(":");
-
+                const weatherParts = weatherTime.split(":");
 
                 const weatherMinutes =
-                    (
-                        Number(
-                            weatherParts[0]
-                        ) * 60
-                    ) +
-                    Number(
-                        weatherParts[1]
-                    );
-
+                    Number(weatherParts[0]) * 60 +
+                    Number(weatherParts[1]);
 
                 const difference =
-                    Math.abs(
-                        targetMinutes -
-                        weatherMinutes
-                    );
+                    Math.abs(targetMinutes - weatherMinutes);
 
-
-                if (
-                    difference <
-                    minDifference
-                ) {
-
-                    minDifference =
-                        difference;
-
-                    nearestWeather =
-                        weatherRow;
+                if (difference < minDifference) {
+                    minDifference = difference;
+                    nearestWeather = weatherRow;
                 }
             }
 
-
-            // =================================================
             // WEATHER WITHIN 10 MINUTES
-            // =================================================
-
-            if (
-                nearestWeather &&
-                minDifference <= 10
-            ) {
+            if (nearestWeather && minDifference <= 10) {
 
                 report.push({
-
                     date,
+                    time: targetTime,
 
-                    time:
-                        targetTime,
+                    ghi: nearestWeather.ghi,
+                    gii: nearestWeather.gii,
+                    moduleTemp: nearestWeather.moduleTemp,
 
-                    ghi:
-                        nearestWeather.ghi,
+                    inverterEnergy: inverterRow.inverterEnergy,
+                    inverterEnergyInterval,
 
-                    gii:
-                        nearestWeather.gii,
+                    inverterPowerKw: inverterRow.inverterPowerKw,
 
-                    moduleTemp:
-                        nearestWeather.moduleTemp,
-
-                    inverterEnergy:
-                        inverterRow.inverterEnergy,
-
-                    inverterEnergyInterval:
-                        inverterEnergyInterval,
-
-                        inverterPowerKw:
-    inverterRow.inverterPowerKw,
-
-                    netMeterReading:
-                        null,
-
-                    netExportEnergyInterval:
-                        null,
-
-                    ghiIrradiationInterval:
-                        null,
-
-                    giiIrradiationInterval:
-                        null
+                    netMeterReading: null,
+                    netExportEnergyInterval: null,
+                    ghiIrradiationInterval: null,
+                    giiIrradiationInterval: null
                 });
 
             } else {
 
                 report.push({
-
                     date,
+                    time: targetTime,
 
-                    time:
-                        targetTime,
+                    ghi: null,
+                    gii: null,
+                    moduleTemp: null,
 
-                    ghi:
-                        null,
+                    inverterEnergy: inverterRow.inverterEnergy,
+                    inverterEnergyInterval,
 
-                    gii:
-                        null,
+                    inverterPowerKw: inverterRow.inverterPowerKw,
 
-                    moduleTemp:
-                        null,
-
-                    inverterEnergy:
-                        inverterRow.inverterEnergy,
-
-                    inverterEnergyInterval:
-                        inverterEnergyInterval,
-                        inverterPowerKw:
-    inverterRow.inverterPowerKw,
-
-                    netMeterReading:
-                        null,
-
-                    netExportEnergyInterval:
-                        null,
-
-                    ghiIrradiationInterval:
-                        null,
-
-                    giiIrradiationInterval:
-                        null
+                    netMeterReading: null,
+                    netExportEnergyInterval: null,
+                    ghiIrradiationInterval: null,
+                    giiIrradiationInterval: null
                 });
             }
         }
 
-         // =================================================
-    // PGT START INDEX
-    //
-    // FIRST GHI > 750
-    // =================================================
+        // =====================================================
+        // PGT WATCHER EVENT
+        // Keep watcher event separate from 15-minute rows.
+        // =====================================================
 
-    const pgtStartIndex =
-        report.findIndex(
+        const watcherRows = weatherData
+            .filter(row => row.isPgtStart === true && row.time)
+            .map(row => {
+
+                const watcherTime =
+                    row.time.split(" ")[1].substring(0, 5);
+
+                const [wh, wm] =
+                    watcherTime.split(":").map(Number);
+
+                const watcherMinutes =
+                    wh * 60 + wm;
+
+                let nearestInverter = null;
+                let nearestDifference = Infinity;
+
+                for (const inverterRow of report) {
+
+                    const inverterTime =
+                        String(inverterRow.time || "").substring(0, 5);
+
+                    const [ih, im] =
+                        inverterTime.split(":").map(Number);
+
+                    if (
+                        !Number.isFinite(ih) ||
+                        !Number.isFinite(im)
+                    ) {
+                        continue;
+                    }
+
+                    const difference = Math.abs(
+                        watcherMinutes - (ih * 60 + im)
+                    );
+
+                    if (difference < nearestDifference) {
+                        nearestDifference = difference;
+                        nearestInverter = inverterRow;
+                    }
+                }
+
+                // Actual inverter data only if within 15 minutes
+                const usableInverter =
+                    nearestInverter && nearestDifference <= 15
+                        ? nearestInverter
+                        : null;
+
+                return {
+                    date,
+                    time: watcherTime,
+
+                    ghi: row.ghi,
+                    gii: row.gii,
+                    moduleTemp: row.moduleTemp,
+
+                    inverterEnergy: usableInverter
+                        ? usableInverter.inverterEnergy ?? null
+                        : null,
+
+                    inverterEnergyInterval: null,
+
+                    inverterPowerKw: usableInverter
+                        ? usableInverter.inverterPowerKw ?? null
+                        : null,
+
+                    netMeterReading: null,
+                    netExportEnergyInterval: null,
+                    ghiIrradiationInterval: null,
+                    giiIrradiationInterval: null,
+
+                    isPgtStart: true
+                };
+            })
+            .sort((a, b) => a.time.localeCompare(b.time));
+
+        const watcherStartRow =
+            watcherRows.length > 0
+                ? watcherRows[0]
+                : null;
+
+        // First regular inverter row at or after watcher time
+        const firstThresholdIndex = report.findIndex(
             row =>
                 row.ghi !== null &&
                 row.ghi !== undefined &&
-                Number(row.ghi) > 750
+                Number(row.ghi) >= 750
         );
 
- 
-
-
-        // =================================================
+        const pgtStartIndex = watcherStartRow
+            ? report.findIndex(
+                row => row.time >= watcherStartRow.time
+            )
+            : firstThresholdIndex;
+                    // =================================================
         // 5. IRRADIATION INTERVAL
-        //
-        // ((CURRENT + NEXT) / 2) * 0.25
+        // ONLY NORMAL 15-MINUTE INVERTER ROWS
+        // WATCHER ROWS ARE NOT INCLUDED
         // =================================================
 
         for (
@@ -2660,144 +2596,108 @@ console.log(
             i++
         ) {
 
-            const current =
-                report[i];
+            const current = report[i];
+            const next = report[i + 1];
 
-            const next =
-                report[i + 1];
-
-
-            // GHI
-       if (
-    current.ghi !== null &&
-    current.ghi !== undefined &&
-    next.ghi !== null &&
-    next.ghi !== undefined
-) {
+            // GHI IRRADIATION
+            if (
+                current.ghi !== null &&
+                current.ghi !== undefined &&
+                next.ghi !== null &&
+                next.ghi !== undefined
+            ) {
 
                 current.ghiIrradiationInterval =
                     Number(
                         (
                             (
-                                (
-                                    Number(
-                                        current.ghi
-                                    ) +
-                                    Number(
-                                        next.ghi
-                                    )
-                                ) / 2
-                            ) * 0.25
+                                Number(current.ghi) +
+                                Number(next.ghi)
+                            ) / 2 * 0.25
                         ).toFixed(2)
                     );
             }
 
-
-         if (
-    current.gii !== null &&
-    current.gii !== undefined &&
-    next.gii !== null &&
-    next.gii !== undefined
-) {
+            // GII IRRADIATION
+            if (
+                current.gii !== null &&
+                current.gii !== undefined &&
+                next.gii !== null &&
+                next.gii !== undefined
+            ) {
 
                 current.giiIrradiationInterval =
                     Number(
                         (
                             (
-                                (
-                                    Number(
-                                        current.gii
-                                    ) +
-                                    Number(
-                                        next.gii
-                                    )
-                                ) / 2
-                            ) * 0.25
+                                Number(current.gii) +
+                                Number(next.gii)
+                            ) / 2 * 0.25
                         ).toFixed(2)
                     );
             }
         }
 
-
-        // =================================================
         // LAST ROW INTERVAL = NULL
-        // =================================================
+        if (report.length > 0) {
 
-        if (
-            report.length > 0
-        ) {
+            report[report.length - 1].ghiIrradiationInterval = null;
 
-            report[
-                report.length - 1
-            ].ghiIrradiationInterval =
-                null;
-
-            report[
-                report.length - 1
-            ].giiIrradiationInterval =
-                null;
+            report[report.length - 1].giiIrradiationInterval = null;
         }
 
+        // =====================================================
+        // 6. CALCULATED ENERGY (kWh)
+        // ((CURRENT kW + NEXT kW) / 2) * 0.25
+        // =====================================================
 
+        for (
+            let i = 0;
+            i < report.length;
+            i++
+        ) {
 
-// =====================================================
-// CALCULATED ENERGY (kWh)
-// EXCEL FORMULA:
-// ((CURRENT kW + NEXT kW) / 2) * 0.25
-// =====================================================
+            const currentPower =
+                report[i].inverterPowerKw;
 
-for (let i = 0; i < report.length; i++) {
+            const nextPower =
+                report[i + 1]?.inverterPowerKw;
 
-    const currentPower =
-        report[i].inverterPowerKw;
+            if (
+                i === report.length - 1 ||
+                currentPower === null ||
+                currentPower === undefined ||
+                nextPower === null ||
+                nextPower === undefined
+            ) {
 
-    const nextPower =
-        report[i + 1]?.inverterPowerKw;
+                report[i].calculatedKwh = null;
+                continue;
+            }
 
-    // LAST ROW OR MISSING POWER DATA
-    if (
-        i === report.length - 1 ||
-        currentPower === null ||
-        currentPower === undefined ||
-        nextPower === null ||
-        nextPower === undefined
-    ) {
+            const currentKw = Number(currentPower);
+            const nextKw = Number(nextPower);
 
-        report[i].calculatedKwh = null;
+            if (
+                !Number.isFinite(currentKw) ||
+                !Number.isFinite(nextKw)
+            ) {
 
-        continue;
-    }
+                report[i].calculatedKwh = null;
+                continue;
+            }
 
-    const currentKw =
-        Number(currentPower);
-
-    const nextKw =
-        Number(nextPower);
-
-    if (
-        !Number.isFinite(currentKw) ||
-        !Number.isFinite(nextKw)
-    ) {
-
-        report[i].calculatedKwh = null;
-
-        continue;
-    }
-
-    // 15 MINUTE ENERGY CALCULATION
-    report[i].calculatedKwh =
-        Number(
-            (
-                ((currentKw + nextKw) / 2) * 0.25
-            ).toFixed(2)
-        );
-
-}
-
+            report[i].calculatedKwh =
+                Number(
+                    (
+                        ((currentKw + nextKw) / 2) * 0.25
+                    ).toFixed(2)
+                );
+        }
 
         // =================================================
-        // 6. TOTAL INVERTER ENERGY INTERVAL
-        // =================================================
+        // 7. TOTAL INVERTER ENERGY INTERVAL
+        // =====================================================
 
         const totalInverterEnergyInterval =
             Number(
@@ -2805,153 +2705,144 @@ for (let i = 0; i < report.length; i++) {
                     .reduce(
                         (sum, row) =>
                             sum +
-                            Number(
-                                row.inverterEnergyInterval ||
-                                0
-                            ),
+                            Number(row.inverterEnergyInterval || 0),
+                        0
+                    )
+                    .toFixed(2)
+            );
+                    // =================================================
+        // 8. PGT START ROW
+        // WATCHER TIME TAKES PRIORITY
+        // =================================================
+
+        const pgtStartRow = watcherStartRow
+            ? watcherStartRow
+            : (
+                firstThresholdIndex >= 0
+                    ? report[firstThresholdIndex]
+                    : null
+            );
+
+        // =================================================
+        // 9. PGT END
+        // PGT DURATION = 3 HOURS
+        // =================================================
+
+        let pgtEndIndex = -1;
+
+        if (pgtStartRow) {
+
+            const [startHour, startMinute] =
+                String(pgtStartRow.time)
+                    .split(":")
+                    .map(Number);
+
+            const pgtStartMinutes =
+                startHour * 60 + startMinute;
+
+            const pgtEndTargetMinutes =
+                pgtStartMinutes + 180;
+
+            let closestDifference = Infinity;
+
+            for (
+                let i = 0;
+                i < report.length;
+                i++
+            ) {
+
+                const [hour, minute] =
+                    String(report[i].time)
+                        .split(":")
+                        .map(Number);
+
+                const rowMinutes =
+                    hour * 60 + minute;
+
+                if (rowMinutes < pgtStartMinutes) {
+                    continue;
+                }
+
+                if (rowMinutes > pgtEndTargetMinutes) {
+                    break;
+                }
+
+                const difference =
+                    pgtEndTargetMinutes - rowMinutes;
+
+                if (difference < closestDifference) {
+
+                    closestDifference = difference;
+                    pgtEndIndex = i;
+                }
+            }
+
+            // Allow maximum 15 minutes difference
+            if (closestDifference > 15) {
+                pgtEndIndex = -1;
+            }
+        }
+
+        const pgtEndRow =
+            pgtEndIndex >= 0
+                ? report[pgtEndIndex]
+                : null;
+
+        // =====================================================
+        // 10. TOTAL GII IRRADIATION
+        // ONLY WITHIN PGT 3-HOUR PERIOD
+        // =====================================================
+
+        const pgtIrradiationRows =
+            pgtEndIndex >= 0
+                ? report.filter((row, index) =>
+                    index >= 0 &&
+                    index <= pgtEndIndex &&
+                    row.giiIrradiationInterval !== null &&
+                    row.giiIrradiationInterval !== undefined
+                )
+                : [];
+
+        const totalPoaIrradiation =
+            Number(
+                pgtIrradiationRows
+                    .reduce(
+                        (sum, row) =>
+                            sum +
+                            Number(row.giiIrradiationInterval || 0),
                         0
                     )
                     .toFixed(2)
             );
 
+        // =====================================================
+        // 11. INITIAL INVERTER ENERGY
+        // =====================================================
 
-        // =================================================
-        // 7. PGT START
-        //
-        // FIRST GHI > 750
-        // =================================================
-
-
-
-        const pgtStartRow =
-            pgtStartIndex >= 0
-                ? report[
-                    pgtStartIndex
-                ]
+        const initialInverterEnergy =
+            pgtStartRow &&
+            pgtStartRow.inverterEnergy !== null &&
+            pgtStartRow.inverterEnergy !== undefined
+                ? Number(
+                    Number(pgtStartRow.inverterEnergy).toFixed(2)
+                )
                 : null;
 
-// =====================================================
-// 8. PGT END
-// PGT DURATION = 3 HOURS
-// =====================================================
-
-let pgtEndIndex = -1;
-
-if (pgtStartIndex >= 0) {
-
-    const [startHour, startMinute] =
-        String(pgtStartRow.time)
-            .split(":")
-            .map(Number);
-
-    const pgtStartMinutes =
-        startHour * 60 + startMinute;
-
-    const pgtEndTargetMinutes =
-        pgtStartMinutes + 180;
-
-    let closestDifference = Infinity;
-
-    for (
-        let i = pgtStartIndex;
-        i < report.length;
-        i++
-    ) {
-
-        const [hour, minute] =
-            String(report[i].time)
-                .split(":")
-                .map(Number);
-
-        const rowMinutes =
-            hour * 60 + minute;
-
-        if (rowMinutes > pgtEndTargetMinutes) {
-            break;
-        }
-
-        const difference =
-            pgtEndTargetMinutes - rowMinutes;
-
-        if (difference < closestDifference) {
-
-            closestDifference = difference;
-
-            pgtEndIndex = i;
-        }
-    }
-
-    // Allow maximum 15 minutes difference
-    if (closestDifference > 15) {
-        pgtEndIndex = -1;
-    }
-}
-
-const pgtEndRow =
-    pgtEndIndex >= 0
-        ? report[pgtEndIndex]
-        : null;
-
         // =====================================================
-// 9. TOTAL GII IRRADIATION
-// ONLY WITHIN PGT 3-HOUR PERIOD
-// =====================================================
+        // 12. FINAL INVERTER ENERGY
+        // =====================================================
 
-const pgtIrradiationRows =
-    pgtEndIndex > pgtStartIndex
-        ? report.slice(
-            pgtStartIndex,
-            pgtEndIndex
-        )
-        : [];
-
-const totalPoaIrradiation =
-    Number(
-        pgtIrradiationRows
-            .reduce(
-                (sum, row) =>
-                    sum +
-                    Number(
-                        row.giiIrradiationInterval || 0
-                    ),
-                0
-            )
-            .toFixed(2)
-    );
-
-      // =================================================
-// INITIAL INVERTER ENERGY
-// GHI FIRST CROSSES 750
-// GET CUMULATIVE kWh
-// =================================================
-
-const initialInverterEnergy =
-    pgtStartRow &&
-    pgtStartRow.inverterEnergy !== null &&
-    pgtStartRow.inverterEnergy !== undefined
-        ? Number(
-            Number(pgtStartRow.inverterEnergy).toFixed(2)
-        )
-        : null;
-
-
-// =================================================
-// FINAL INVERTER ENERGY
-// PGT TEST END TIME
-// GET CUMULATIVE kWh
-// =================================================
-
-const finalInverterEnergy =
-    pgtEndRow &&
-    pgtEndRow.inverterEnergy !== null &&
-    pgtEndRow.inverterEnergy !== undefined
-        ? Number(
-            Number(pgtEndRow.inverterEnergy).toFixed(2)
-        )
-        : null;
+        const finalInverterEnergy =
+            pgtEndRow &&
+            pgtEndRow.inverterEnergy !== null &&
+            pgtEndRow.inverterEnergy !== undefined
+                ? Number(
+                    Number(pgtEndRow.inverterEnergy).toFixed(2)
+                )
+                : null;
 
         // =================================================
-        // 12. START / END DATETIME
+        // 13. START / END DATETIME
         // =================================================
 
         const testStartDateTime =
@@ -2959,191 +2850,116 @@ const finalInverterEnergy =
                 ? `${date} ${pgtStartRow.time}`
                 : null;
 
-
         const testEndDateTime =
             pgtEndRow
                 ? `${date} ${pgtEndRow.time}`
                 : null;
 
-
         // =================================================
-        // 13. REFERENCE YIELD
-        // EXISTING CALCULATION
+        // 14. REFERENCE YIELD
         // =================================================
 
         const referenceYield =
-            totalPoaIrradiation !== null
+            Number(
+                (
+                    totalPoaIrradiation / 1000
+                ).toFixed(5)
+            );
 
+        // =====================================================
+        // 15. TOTAL AC ENERGY GENERATED
+        // FINAL - INITIAL INVERTER ENERGY
+        // =====================================================
+
+        const totalAcEnergyGenerated =
+            initialInverterEnergy !== null &&
+            finalInverterEnergy !== null
                 ? Number(
                     (
-                        totalPoaIrradiation /
-                        1000
-                    ).toFixed(5)
+                        finalInverterEnergy -
+                        initialInverterEnergy
+                    ).toFixed(2)
                 )
-
                 : null;
-
-
-        
-// =====================================================
-// TOTAL AC ENERGY GENERATED
-// FINAL INVERTER ENERGY - INITIAL INVERTER ENERGY
-// =====================================================
-
-const totalAcEnergyGenerated =
-    initialInverterEnergy !== null &&
-    finalInverterEnergy !== null
-        ? Number(
-            (
-                finalInverterEnergy -
-                initialInverterEnergy
-            ).toFixed(2)
-        )
-        : null;
-
-
-
-        // =================================================
-        // 15. DIFFERENTIAL ENERGY
-        //
-        // MANUAL NET METER DIFFERENCE
-        // DEFAULT = 0
+                        // =================================================
+        // 16. DIFFERENTIAL ENERGY
         // =================================================
 
-     const differentialEnergy =
-    getNetMeterDifferential(buildingName);
+        const differentialEnergy =
+            getNetMeterDifferential(buildingName);
 
         // =================================================
-        // 16. FINAL YIELD
-        //
-        // (TOTAL AC - DIFFERENTIAL)
-        // /
-        // SELECTED BUILDING CAPACITY
+        // 17. FINAL YIELD
         // =================================================
 
         const finalYield =
             totalAcEnergyGenerated !== null
-
                 ? Number(
                     (
                         (
                             totalAcEnergyGenerated -
                             differentialEnergy
-                        ) /
-                        installedDcCapacity
+                        ) / installedDcCapacity
                     ).toFixed(3)
                 )
-
                 : null;
 
-
         // =================================================
-        // 17. PERFORMANCE RATIO
-        //
-        // FINAL YIELD / REFERENCE YIELD * 100
+        // 18. PERFORMANCE RATIO
         // =================================================
 
         const performanceRatio =
             finalYield !== null &&
             referenceYield !== null &&
             referenceYield !== 0
-
                 ? Number(
                     (
-                        (
-                            finalYield /
-                            referenceYield
-                        ) * 100
+                        (finalYield / referenceYield) * 100
                     ).toFixed(2)
                 )
-
                 : null;
 
+        // =================================================
+        // 19. GUARANTEED PR
+        // =================================================
+
+        const guaranteedPr = 75;
 
         // =================================================
-        // 18. GUARANTEED PR
-        // =================================================
-
-        const guaranteedPr =
-            75;
-
-
-        // =================================================
-        // 19. PASS / FAIL
+        // 20. PASS / FAIL
         // =================================================
 
         const pgtResult =
             performanceRatio !== null
-
                 ? (
-                    performanceRatio >=
-                    guaranteedPr
-
+                    performanceRatio >= guaranteedPr
                         ? "PASS"
-
                         : "FAIL"
                 )
-
                 : "PENDING";
 
-
         // =================================================
-        // 20. TOTAL POA kWh/m²
+        // 21. TOTAL POA kWh/m²
         // =================================================
 
         const totalPoaKwh =
-            totalPoaIrradiation !== null
+            Number(
+                (
+                    totalPoaIrradiation / 1000
+                ).toFixed(5)
+            );
 
-                ? Number(
-                    (
-                        totalPoaIrradiation /
-                        1000
-                    ).toFixed(5)
-                )
-
-                : null;
-
-        
         // =====================================================
-        // ADD GHI WATCHER RECORDS TO PGT REPORT
-        // ADD THIS AFTER ALL EXISTING CALCULATIONS
+        // 22. ADD WATCHER ROWS TO REPORT
+        // AFTER ALL 15-MINUTE CALCULATIONS
         // =====================================================
 
-        const watcherRows = weatherData
-            .filter(row => row.isPgtStart === true)
-            .map(row => {
-
-                const watcherTime =
-                    row.time.split(" ")[1].substring(0, 5);
-
-                return {
-                    date: date,
-
-                    time: watcherTime,
-
-                    ghi: row.ghi,
-                    gii: row.gii,
-                    moduleTemp: row.moduleTemp,
-
-                    inverterEnergy: null,
-                    inverterEnergyInterval: null,
-                    inverterPowerKw: null,
-
-                    netMeterReading: null,
-                    netExportEnergyInterval: null,
-
-                    ghiIrradiationInterval: null,
-                    giiIrradiationInterval: null,
-
-                    isPgtStart: true
-                };
-            });
-
-        // Add watcher rows without duplicating same time
         for (const watcherRow of watcherRows) {
 
             const alreadyExists = report.some(
-                row => row.time === watcherRow.time
+                row =>
+                    row.time === watcherRow.time &&
+                    row.isPgtStart === true
             );
 
             if (!alreadyExists) {
@@ -3151,15 +2967,16 @@ const totalAcEnergyGenerated =
             }
         }
 
-        // Sort report by time
+        // =====================================================
+        // 23. SORT REPORT BY TIME
+        // =====================================================
+
         report.sort((a, b) =>
             a.time.localeCompare(b.time)
         );
 
-       
-
         // =================================================
-        // FINAL RESPONSE
+        // 24. FINAL RESPONSE
         // =================================================
 
         return {
@@ -3179,10 +2996,8 @@ const totalAcEnergyGenerated =
                     installedDcCapacity
             },
 
-
             rows:
                 report,
-
 
             totals: {
 
@@ -3195,7 +3010,6 @@ const totalAcEnergyGenerated =
                 poaIrradiationInterval:
                     totalPoaIrradiation
             },
-
 
             pgtCalculation: {
 
@@ -3259,7 +3073,6 @@ const totalAcEnergyGenerated =
         throw err;
     }
 }
-
 
 // =====================================================
 // GET ALL NLCIL BUILDINGS FOR PGT
@@ -3757,34 +3570,30 @@ const combinedInverterData = Object.keys(combinedTimeMap)
         const weatherResult =
             await db.query(
                 `
-                SELECT
+               SELECT
+    to_char(
+        created_at
+            AT TIME ZONE 'Asia/Kolkata',
+        'YYYY-MM-DD HH24:MI:SS'
+    ) AS time,
 
-                    to_char(
-                        created_at
-                            AT TIME ZONE 'Asia/Kolkata',
-                        'YYYY-MM-DD HH24:MI:SS'
-                    ) AS time,
+    irradiance,
+    temperature,
+    inclined_irradiance,
+    cumulative_irradiance,
+    inclined_cumulative,
+    is_pgt_start
 
-                    irradiance,
+FROM weather_logs
 
-                    temperature,
+WHERE UPPER(TRIM(campus)) = 'NUPPL'
 
-                    inclined_irradiance,
+AND DATE(
+    created_at
+        AT TIME ZONE 'Asia/Kolkata'
+) = $1::date
 
-                    cumulative_irradiance,
-
-                    inclined_cumulative
-
-                FROM weather_logs
-
-                WHERE campus = 'NUPPL'
-
-                AND DATE(
-                    created_at
-                        AT TIME ZONE 'Asia/Kolkata'
-                ) = $1::date
-
-                ORDER BY created_at ASC
+ORDER BY created_at ASC
                 `,
                 [date]
             );
@@ -3835,7 +3644,10 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                             ? Number(
                                 row.inclined_cumulative
                             )
-                            : null
+                            : null,
+
+                            isPgtStart:
+    row.is_pgt_start === true
 
                 })
             );
@@ -4034,6 +3846,107 @@ const combinedInverterData = Object.keys(combinedTimeMap)
 
         }
 
+          // =====================================================
+// NUPPL PGT WATCHER EVENT
+// Keep watcher event separate from 15-minute rows.
+// =====================================================
+
+const watcherRows = weatherData
+    .filter(row => {
+
+        if (
+            row.isPgtStart !== true ||
+            !row.time
+        ) {
+            return false;
+        }
+
+        const watcherTime =
+            row.time.split(" ")[1].substring(0, 5);
+
+        return (
+            watcherTime >= fromTime &&
+            watcherTime <= toTime
+        );
+    })
+    .map(row => {
+
+        const watcherTime =
+            row.time.split(" ")[1].substring(0, 5);
+
+        const [wh, wm] =
+            watcherTime.split(":").map(Number);
+
+        const watcherMinutes =
+            wh * 60 + wm;
+
+        let nearestInverter = null;
+        let nearestDifference = Infinity;
+
+        for (const inverterRow of report) {
+
+            const inverterTime =
+                String(inverterRow.time || "").substring(0, 5);
+
+            const [ih, im] =
+                inverterTime.split(":").map(Number);
+
+            if (
+                !Number.isFinite(ih) ||
+                !Number.isFinite(im)
+            ) {
+                continue;
+            }
+
+            const difference = Math.abs(
+                watcherMinutes - (ih * 60 + im)
+            );
+
+            if (difference < nearestDifference) {
+                nearestDifference = difference;
+                nearestInverter = inverterRow;
+            }
+        }
+
+        // Use inverter snapshot only when within 15 minutes
+        const usableInverter =
+            nearestInverter && nearestDifference <= 15
+                ? nearestInverter
+                : null;
+
+        return {
+            date,
+            time: watcherTime,
+
+            ghi: row.ghi,
+            gii: row.gii,
+            moduleTemp: row.moduleTemp,
+
+            inverterEnergy: usableInverter
+                ? usableInverter.inverterEnergy ?? null
+                : null,
+
+            inverterEnergyInterval: null,
+
+            inverterPowerKw: usableInverter
+                ? usableInverter.inverterPowerKw ?? null
+                : null,
+
+            netMeterReading: null,
+            netExportEnergyInterval: null,
+
+            ghiIrradiationInterval: null,
+            giiIrradiationInterval: null,
+
+            isPgtStart: true
+        };
+    })
+    .sort((a, b) => a.time.localeCompare(b.time));
+
+const watcherStartRow =
+    watcherRows.length > 0
+        ? watcherRows[0]
+        : null;
 
         // =================================================
         // 7. INVERTER ENERGY INTERVAL
@@ -4234,6 +4147,114 @@ for (let i = 0; i < report.length; i++) {
             ).toFixed(2)
         );
 }
+ 
+ 
+// =====================================================
+// NUPPL - INSERT WATCHER ROWS INTO FINAL REPORT
+// =====================================================
+
+for (const watcherRow of watcherRows) {
+
+    // Ignore watcher events outside selected time range
+    if (
+        watcherRow.time < fromTime ||
+        watcherRow.time > toTime
+    ) {
+        continue;
+    }
+
+    const existingIndex = report.findIndex(
+        row => row.time === watcherRow.time
+    );
+
+    if (existingIndex >= 0) {
+
+        // Same timestamp: merge into existing inverter row
+        report[existingIndex] = {
+            ...report[existingIndex],
+            ghi: watcherRow.ghi,
+            gii: watcherRow.gii,
+            moduleTemp: watcherRow.moduleTemp,
+            isPgtStart: true,
+            remarks: "PGT TEST START"
+        };
+
+    } else {
+
+        // New exact watcher timestamp
+        report.push({
+            ...watcherRow,
+            remarks: "PGT TEST START"
+        });
+    }
+}
+
+// Chronological order
+report.sort((a, b) =>
+    a.time.localeCompare(b.time)
+);
+
+
+// =====================================================
+// RECALCULATE GHI / GII USING ACTUAL TIME DIFFERENCE
+// =====================================================
+
+for (let i = 0; i < report.length; i++) {
+
+    const current = report[i];
+    const next = report[i + 1];
+
+    current.ghiIrradiationInterval = null;
+    current.giiIrradiationInterval = null;
+
+    if (!next) continue;
+
+    const toMinutes = time => {
+        const [hour, minute] =
+            String(time).substring(0, 5).split(":").map(Number);
+
+        return hour * 60 + minute;
+    };
+
+    const elapsedMinutes =
+        toMinutes(next.time) - toMinutes(current.time);
+
+    if (elapsedMinutes <= 0) continue;
+
+    const elapsedHours = elapsedMinutes / 60;
+
+    // GHI
+    if (
+        current.ghi != null &&
+        next.ghi != null &&
+        Number.isFinite(Number(current.ghi)) &&
+        Number.isFinite(Number(next.ghi))
+    ) {
+        current.ghiIrradiationInterval =
+            Number(
+                (
+                    (Number(current.ghi) + Number(next.ghi))
+                    / 2 * elapsedHours
+                ).toFixed(2)
+            );
+    }
+
+    // GII
+    if (
+        current.gii != null &&
+        next.gii != null &&
+        Number.isFinite(Number(current.gii)) &&
+        Number.isFinite(Number(next.gii))
+    ) {
+        current.giiIrradiationInterval =
+            Number(
+                (
+                    (Number(current.gii) + Number(next.gii))
+                    / 2 * elapsedHours
+                ).toFixed(2)
+            );
+    }
+}
 
 
         // =================================================
@@ -4258,87 +4279,124 @@ for (let i = 0; i < report.length; i++) {
                     .toFixed(2)
             );
 
+// =====================================================
+// 10. PGT START
+// USE EXACT WATCHER TIME
+// =====================================================
 
-        // =================================================
-        // 10. PGT START
-        //
-        // FIRST GHI > 750
-        // =================================================
+// Fallback: first regular report row with GHI >= 750
+const firstThresholdIndex =
+    report.findIndex(row =>
+        row.ghi !== null &&
+        row.ghi !== undefined &&
+        Number(row.ghi) >= 750
+    );
 
-        const pgtStartIndex =
-            report.findIndex(
-                row =>
-                    row.ghi !== null &&
-                    row.ghi !== undefined &&
-                    Number(row.ghi) > 750
-            );
+// First regular inverter row at or after watcher time
+const pgtStartIndex =
+    watcherStartRow
+        ? report.findIndex(
+            row => row.time >= watcherStartRow.time
+        )
+        : firstThresholdIndex;
 
-
-        const pgtStartRow =
-            pgtStartIndex >= 0
-                ? report[
-                    pgtStartIndex
-                ]
-                : null;
+// Exact PGT start row
+const pgtStartRow =
+    watcherStartRow ||
+    (
+        pgtStartIndex >= 0
+            ? report[pgtStartIndex]
+            : null
+    );
 // =====================================================
 // 11. PGT END
-//
-// PGT END = PGT START + 3 HOURS
+// PGT DURATION = 3 HOURS
+// Find closest valid inverter row within 15 minutes
 // =====================================================
 
 let pgtEndIndex = -1;
 
-if (pgtStartIndex >= 0) {
+if (
+    pgtStartIndex >= 0 &&
+    pgtStartRow
+) {
 
-    // PGT START TIME
-    const startTime =
-        String(pgtStartRow.time).substring(0, 5);
+    const [startHour, startMinute] =
+        String(pgtStartRow.time)
+            .substring(0, 5)
+            .split(":")
+            .map(Number);
 
-    const startParts =
-        startTime.split(":");
+    const pgtStartMinutes =
+        startHour * 60 + startMinute;
 
-    const startMinutes =
-        Number(startParts[0]) * 60 +
-        Number(startParts[1]);
+    const pgtEndTargetMinutes =
+        pgtStartMinutes + 180;
 
-    // ADD 3 HOURS
-    const targetEndMinutes =
-        startMinutes + (3 * 60);
+    let closestDifference = Infinity;
 
-    // FIND FIRST ROW AT OR AFTER 3 HOURS
-    pgtEndIndex =
-        report.findIndex((row, index) => {
+    for (
+        let i = pgtStartIndex;
+        i < report.length;
+        i++
+    ) {
 
-            if (index < pgtStartIndex) {
-                return false;
-            }
+        const row = report[i];
 
-            const rowTime =
-                String(row.time).substring(0, 5);
+        // Skip watcher rows
+        if (row.isPgtStart === true) {
+            continue;
+        }
 
-            const parts =
-                rowTime.split(":");
+        // Valid inverter energy required
+        if (
+            row.inverterEnergy === null ||
+            row.inverterEnergy === undefined ||
+            !Number.isFinite(Number(row.inverterEnergy))
+        ) {
+            continue;
+        }
 
-            const rowMinutes =
-                Number(parts[0]) * 60 +
-                Number(parts[1]);
+        const [hour, minute] =
+            String(row.time)
+                .substring(0, 5)
+                .split(":")
+                .map(Number);
 
-            return rowMinutes >= targetEndMinutes;
+        if (
+            !Number.isFinite(hour) ||
+            !Number.isFinite(minute)
+        ) {
+            continue;
+        }
 
-        });
+        const rowMinutes =
+            hour * 60 + minute;
 
+        const difference =
+            Math.abs(
+                pgtEndTargetMinutes - rowMinutes
+            );
+
+        if (difference < closestDifference) {
+
+            closestDifference = difference;
+            pgtEndIndex = i;
+
+        }
+    }
+
+    // Maximum 15 minutes tolerance
+    if (closestDifference > 15) {
+        pgtEndIndex = -1;
+    }
 }
 
-
-// =====================================================
 // FINAL PGT END ROW
-// =====================================================
-
 const pgtEndRow =
     pgtEndIndex >= 0
         ? report[pgtEndIndex]
         : null;
-
         // =================================================
 // 12. LIMIT REPORT CALCULATION TO PGT RANGE
 // =================================================
@@ -4614,7 +4672,8 @@ const responseBuildingName =
             // PGT ONLY ROWS
             // =================================================
 
-           
+           pgtRows:
+    pgtReport,
 
 
             // =================================================
@@ -6758,7 +6817,7 @@ const combinedInverterData = Object.keys(combinedTimeMap)
         // inclined_irradiance -> GII
         // =================================================
 
-        const weatherResult =
+       const weatherResult =
     await db.query(
         `
         SELECT
@@ -6772,7 +6831,8 @@ const combinedInverterData = Object.keys(combinedTimeMap)
             temperature,
             inclined_irradiance,
             cumulative_irradiance,
-            inclined_cumulative
+            inclined_cumulative,
+            is_pgt_start
 
         FROM weather_logs
 
@@ -6787,7 +6847,6 @@ const combinedInverterData = Object.keys(combinedTimeMap)
         `,
         [date]
     );
-
 
         const weatherData =
             weatherResult.rows.map(
@@ -6834,7 +6893,9 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                             ? Number(
                                 row.inclined_cumulative
                             )
-                            : null
+                            : null,
+                            isPgtStart:
+    row.is_pgt_start === true
 
                 })
             );
@@ -7031,6 +7092,112 @@ const combinedInverterData = Object.keys(combinedTimeMap)
 
         }
 
+          // =====================================================
+// BTPS PGT WATCHER EVENT
+// Keep watcher event separate from inverter rows
+// =====================================================
+
+const watcherRows = weatherData
+    .filter(row => {
+
+        if (
+            row.isPgtStart !== true ||
+            !row.time
+        ) {
+            return false;
+        }
+
+        const watcherTime =
+            row.time.split(" ")[1].substring(0, 5);
+
+        return (
+            watcherTime >= fromTime &&
+            watcherTime <= toTime
+        );
+    })
+    .map(row => {
+
+        const watcherTime =
+            row.time.split(" ")[1].substring(0, 5);
+
+        const [wh, wm] =
+            watcherTime.split(":").map(Number);
+
+        const watcherMinutes =
+            wh * 60 + wm;
+
+        let nearestInverter = null;
+        let nearestDifference = Infinity;
+
+        for (const inverterRow of report) {
+
+            const inverterTime =
+                String(inverterRow.time || "").substring(0, 5);
+
+            const [ih, im] =
+                inverterTime.split(":").map(Number);
+
+            if (
+                !Number.isFinite(ih) ||
+                !Number.isFinite(im)
+            ) {
+                continue;
+            }
+
+            const difference = Math.abs(
+                watcherMinutes - (ih * 60 + im)
+            );
+
+            if (difference < nearestDifference) {
+                nearestDifference = difference;
+                nearestInverter = inverterRow;
+            }
+        }
+
+        const usableInverter =
+            nearestInverter && nearestDifference <= 15
+                ? nearestInverter
+                : null;
+
+        return {
+
+            date,
+
+            time: watcherTime,
+
+            ghi: row.ghi,
+            gii: row.gii,
+            moduleTemp: row.moduleTemp,
+
+            inverterEnergy: usableInverter
+                ? usableInverter.inverterEnergy ?? null
+                : null,
+
+            inverterEnergyInterval: null,
+
+            inverterPowerKw: usableInverter
+                ? usableInverter.inverterPowerKw ?? null
+                : null,
+
+            calculatedKwh: null,
+
+            netMeterReading: null,
+            netExportEnergyInterval: null,
+
+            ghiIrradiationInterval: null,
+            giiIrradiationInterval: null,
+
+            isPgtStart: true
+        };
+    })
+    .sort((a, b) =>
+        a.time.localeCompare(b.time)
+    );
+
+const watcherStartRow =
+    watcherRows.length > 0
+        ? watcherRows[0]
+        : null;
 
         // =================================================
         // 7. INVERTER ENERGY INTERVAL
@@ -7234,7 +7401,92 @@ for (let i = 0; i < report.length; i++) {
         );
 }
 
+     // =====================================================
+// BTPS - MERGE WATCHER ROWS INTO REPORT
+// =====================================================
 
+// Add exact watcher event rows
+if (watcherRows.length > 0) {
+
+    report.push(...watcherRows);
+
+    // Sort all rows by time
+    report.sort((a, b) =>
+        a.time.localeCompare(b.time)
+    );
+}
+
+
+// =====================================================
+// RECALCULATE IRRADIATION INTERVAL
+// BASED ON ACTUAL TIME DIFFERENCE
+// =====================================================
+
+for (let i = 0; i < report.length; i++) {
+
+    const current = report[i];
+    const next = report[i + 1];
+
+    current.ghiIrradiationInterval = null;
+    current.giiIrradiationInterval = null;
+
+    if (!next) continue;
+
+    const [ch, cm] =
+        current.time.split(":").map(Number);
+
+    const [nh, nm] =
+        next.time.split(":").map(Number);
+
+    const currentMinutes = ch * 60 + cm;
+    const nextMinutes = nh * 60 + nm;
+
+    const intervalHours =
+        (nextMinutes - currentMinutes) / 60;
+
+    if (
+        intervalHours <= 0 ||
+        intervalHours > 1
+    ) {
+        continue;
+    }
+
+    // GHI
+    if (
+        current.ghi !== null &&
+        current.ghi !== undefined &&
+        next.ghi !== null &&
+        next.ghi !== undefined
+    ) {
+        current.ghiIrradiationInterval =
+            Number(
+                (
+                    (
+                        (Number(current.ghi) +
+                         Number(next.ghi)) / 2
+                    ) * intervalHours
+                ).toFixed(2)
+            );
+    }
+
+    // GII
+    if (
+        current.gii !== null &&
+        current.gii !== undefined &&
+        next.gii !== null &&
+        next.gii !== undefined
+    ) {
+        current.giiIrradiationInterval =
+            Number(
+                (
+                    (
+                        (Number(current.gii) +
+                         Number(next.gii)) / 2
+                    ) * intervalHours
+                ).toFixed(2)
+            );
+    }
+}
 
         // =================================================
         // 9. TOTAL INVERTER ENERGY INTERVAL
@@ -7263,84 +7515,80 @@ for (let i = 0; i < report.length; i++) {
 // FIRST GHI > 750
 // =====================================================
 
-const pgtStartIndex =
-    report.findIndex(
-        row =>
-            row.ghi !== null &&
-            row.ghi !== undefined &&
-            Number(row.ghi) > 750
-    );
+// =====================================================
+// 9. PGT START - EXACT WATCHER EVENT
+// =====================================================
 
-const pgtStartRow =
-    pgtStartIndex >= 0
-        ? report[pgtStartIndex]
-        : null;
+const pgtStartRow = watcherStartRow;
+
+const pgtStartIndex = pgtStartRow
+    ? report.findIndex(row =>
+        row.isPgtStart === true &&
+        row.time === pgtStartRow.time
+    )
+    : -1;
 
 
 // =====================================================
-// 11. PGT END
-// PGT DURATION = 3 HOURS
+// 10. PGT END - 3 HOURS FROM EXACT WATCHER START
 // =====================================================
 
+let pgtEndRow = null;
 let pgtEndIndex = -1;
 
-if (pgtStartIndex >= 0) {
+if (pgtStartRow) {
 
     const [startHour, startMinute] =
-        String(pgtStartRow.time)
-            .split(":")
-            .map(Number);
+        pgtStartRow.time.split(":").map(Number);
 
-    const pgtStartMinutes =
+    const startMinutes =
         startHour * 60 + startMinute;
 
-    const pgtEndTargetMinutes =
-        pgtStartMinutes + 180;
+    const targetMinutes =
+        startMinutes + 180;
 
     let closestDifference = Infinity;
 
-    for (
-        let i = pgtStartIndex;
-        i < report.length;
-        i++
-    ) {
+    report.forEach((row, index) => {
+
+        if (
+            row.isPgtStart === true ||
+            row.inverterEnergy === null ||
+            row.inverterEnergy === undefined
+        ) {
+            return;
+        }
+
+        const rowTime =
+            String(row.time || "").substring(0, 5);
 
         const [hour, minute] =
-            String(report[i].time)
-                .split(":")
-                .map(Number);
+            rowTime.split(":").map(Number);
+
+        if (
+            !Number.isFinite(hour) ||
+            !Number.isFinite(minute)
+        ) {
+            return;
+        }
 
         const rowMinutes =
             hour * 60 + minute;
 
-        // Do not go beyond the 3-hour target
-        if (rowMinutes > pgtEndTargetMinutes) {
-            break;
-        }
-
         const difference =
-            pgtEndTargetMinutes - rowMinutes;
+            Math.abs(rowMinutes - targetMinutes);
 
-        if (difference < closestDifference) {
-
+        if (
+            rowMinutes >= startMinutes &&
+            difference <= 15 &&
+            difference < closestDifference
+        ) {
             closestDifference = difference;
-
-            pgtEndIndex = i;
+            pgtEndRow = row;
+            pgtEndIndex = index;
         }
-    }
-
-    // If the last available row is more than
-    // 15 minutes before the 3-hour target,
-    // treat the PGT as incomplete.
-    if (closestDifference > 15) {
-        pgtEndIndex = -1;
-    }
+    });
 }
-
-const pgtEndRow =
-    pgtEndIndex >= 0
-        ? report[pgtEndIndex]
-        : null;
 
 
 // =====================================================
@@ -7620,6 +7868,9 @@ const totalPoaIrradiation =
 
             rows:
                 report,
+
+                pgtRows:
+    pgtReport,
 
 
             totals: {
@@ -8318,8 +8569,9 @@ const combinedInverterData = Object.keys(combinedTimeMap)
             irradiance,
             temperature,
             inclined_irradiance,
-            cumulative_irradiance,
-            inclined_cumulative
+             cumulative_irradiance,
+            inclined_cumulative,
+            is_pgt_start
 
         FROM weather_logs
 
@@ -8386,7 +8638,9 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                             ? Number(
                                 row.inclined_cumulative
                             )
-                            : null
+                            : null,
+                                                isPgtStart:
+                        row.is_pgt_start === true
 
                 })
             );
@@ -8592,6 +8846,107 @@ const combinedInverterData = Object.keys(combinedTimeMap)
 
         }
 
+         // =====================================================
+// PGT WATCHER ROWS
+// EXACT is_pgt_start TIME
+// FIND NEAREST INVERTER SNAPSHOT WITHIN 15 MINUTES
+// =====================================================
+
+const watcherRows = [];
+
+let watcherStartRow = null;
+
+for (const weatherRow of weatherData) {
+
+    if (weatherRow.isPgtStart !== true) {
+        continue;
+    }
+
+    const watcherTime =
+        String(weatherRow.time).substring(11, 16);
+
+    if (
+        watcherTime < fromTime ||
+        watcherTime > toTime
+    ) {
+        continue;
+    }
+
+    const watcherParts = watcherTime.split(":");
+
+    const watcherMinutes =
+        Number(watcherParts[0]) * 60 +
+        Number(watcherParts[1]);
+
+    let nearestInverter = null;
+    let minDifference = Infinity;
+
+    for (const inverterRow of combinedInverterData) {
+
+        const inverterTime =
+            String(inverterRow.time).substring(11, 16);
+
+        const inverterParts = inverterTime.split(":");
+
+        const inverterMinutes =
+            Number(inverterParts[0]) * 60 +
+            Number(inverterParts[1]);
+
+        const difference =
+            Math.abs(watcherMinutes - inverterMinutes);
+
+        if (difference < minDifference) {
+            minDifference = difference;
+            nearestInverter = inverterRow;
+        }
+    }
+
+    if (
+        !nearestInverter ||
+        minDifference > 15
+    ) {
+        continue;
+    }
+
+    const watcherRow = {
+
+        date,
+
+        time: watcherTime,
+
+        ghi: weatherRow.ghi,
+
+        gii: weatherRow.gii,
+
+        moduleTemp: weatherRow.moduleTemp,
+
+        inverterEnergy:
+            nearestInverter.inverterEnergy,
+
+        inverterPowerKw:
+            nearestInverter.inverterPowerKw,
+
+        inverterEnergyInterval: null,
+
+        netMeterReading: null,
+
+        netExportEnergyInterval: null,
+
+        ghiIrradiationInterval: null,
+
+        giiIrradiationInterval: null,
+
+        calculatedKwh: null,
+
+        isPgtStart: true
+    };
+
+    watcherRows.push(watcherRow);
+
+    if (!watcherStartRow) {
+        watcherStartRow = watcherRow;
+    }
+}
 
         // =================================================
         // 10. INVERTER ENERGY INTERVAL
@@ -8799,6 +9154,91 @@ for (let i = 0; i < report.length; i++) {
         );
 }
 
+     
+// =====================================================
+// MERGE PGT WATCHER ROWS INTO REPORT
+// AFTER INVERTER ENERGY CALCULATION
+// =====================================================
+
+if (watcherRows.length > 0) {
+
+    report.push(...watcherRows);
+
+    report.sort((a, b) =>
+        a.time.localeCompare(b.time)
+    );
+}
+
+
+// =====================================================
+// RECALCULATE GHI / GII IRRADIATION INTERVAL
+// USING ACTUAL TIME DIFFERENCE
+// =====================================================
+
+for (let i = 0; i < report.length - 1; i++) {
+
+    const current = report[i];
+    const next = report[i + 1];
+
+    const currentDateTime =
+        new Date(`${date} ${current.time}`).getTime();
+
+    const nextDateTime =
+        new Date(`${date} ${next.time}`).getTime();
+
+    const elapsedHours =
+        (nextDateTime - currentDateTime) / 3600000;
+
+    if (
+        elapsedHours <= 0 ||
+        elapsedHours > 1
+    ) {
+        current.ghiIrradiationInterval = null;
+        current.giiIrradiationInterval = null;
+        continue;
+    }
+
+    if (
+        current.ghi !== null &&
+        current.ghi !== undefined &&
+        next.ghi !== null &&
+        next.ghi !== undefined
+    ) {
+        current.ghiIrradiationInterval =
+            Number(
+                (
+                    ((Number(current.ghi) + Number(next.ghi)) / 2) *
+                    elapsedHours
+                ).toFixed(2)
+            );
+    } else {
+        current.ghiIrradiationInterval = null;
+    }
+
+    if (
+        current.gii !== null &&
+        current.gii !== undefined &&
+        next.gii !== null &&
+        next.gii !== undefined
+    ) {
+        current.giiIrradiationInterval =
+            Number(
+                (
+                    ((Number(current.gii) + Number(next.gii)) / 2) *
+                    elapsedHours
+                ).toFixed(2)
+            );
+    } else {
+        current.giiIrradiationInterval = null;
+    }
+}
+
+if (report.length > 0) {
+
+    report[report.length - 1].ghiIrradiationInterval = null;
+
+    report[report.length - 1].giiIrradiationInterval = null;
+}
 
         // =================================================
         // 13. TOTAL INVERTER ENERGY
@@ -8823,78 +9263,85 @@ for (let i = 0; i < report.length; i++) {
             );
 
 
-        // =================================================
-        // 14. PGT START
-        //
-        // FIRST GHI > 750
-        // =================================================
+    // =================================================
+// 14. PGT START
+// EXACT WATCHER TIME
+// =================================================
 
-        const pgtStartIndex =
-            report.findIndex(
-                row =>
-                    row.ghi !== null &&
-                    row.ghi !== undefined &&
-                    Number(row.ghi) > 750
-            );
+const pgtStartRow = watcherStartRow;
 
+let pgtStartIndex = -1;
+// =================================================
+// 15. PGT END
+// EXACT WATCHER START + 3 HOURS
+// NEAREST VALID INVERTER ROW WITHIN 15 MINUTES
+// =================================================
 
-        const pgtStartRow =
-            pgtStartIndex >= 0
-                ? report[
-                    pgtStartIndex
-                ]
-                : null;
+let pgtEndIndex = -1;
 
+if (pgtStartRow) {
 
-        // =================================================
-        // 15. PGT END
-        // PGT START + 3 HOURS
-        // =================================================
+    pgtStartIndex = report.findIndex(row =>
+        row.isPgtStart === true &&
+        row.time === pgtStartRow.time
+    );
 
-        let pgtEndIndex = -1;
+    if (pgtStartIndex >= 0) {
 
-        if (pgtStartIndex >= 0) {
+        const startTime =
+            String(pgtStartRow.time).substring(0, 5);
 
-            const startTime =
-                String(pgtStartRow.time).substring(0, 5);
+        const startParts = startTime.split(":");
 
-            const startParts =
-                startTime.split(":");
+        const startMinutes =
+            Number(startParts[0]) * 60 +
+            Number(startParts[1]);
 
-            const startMinutes =
-                Number(startParts[0]) * 60 +
-                Number(startParts[1]);
+        const targetEndMinutes =
+            startMinutes + 180;
 
-            const targetEndMinutes =
-                startMinutes + (3 * 60);
+        let minDifference = Infinity;
 
-            pgtEndIndex = report.findIndex((row, index) => {
+        report.forEach((row, index) => {
 
-                if (index < pgtStartIndex) {
-                    return false;
-                }
+            if (
+                index <= pgtStartIndex ||
+                row.isPgtStart === true ||
+                row.inverterEnergy === null ||
+                row.inverterEnergy === undefined
+            ) {
+                return;
+            }
 
-                const rowTime =
-                    String(row.time).substring(0, 5);
+            const rowTime =
+                String(row.time).substring(0, 5);
 
-                const parts =
-                    rowTime.split(":");
+            const parts = rowTime.split(":");
 
-                const rowMinutes =
-                    Number(parts[0]) * 60 +
-                    Number(parts[1]);
+            const rowMinutes =
+                Number(parts[0]) * 60 +
+                Number(parts[1]);
 
-                return rowMinutes >= targetEndMinutes;
+            const difference =
+                Math.abs(rowMinutes - targetEndMinutes);
 
-            });
+            if (
+                difference <= 15 &&
+                difference < minDifference
+            ) {
+                minDifference = difference;
+                pgtEndIndex = index;
+            }
 
-        }
+        });
 
-        const pgtEndRow =
-            pgtEndIndex >= 0
-                ? report[pgtEndIndex]
-                : null;
+    }
+}
 
+const pgtEndRow =
+    pgtEndIndex >= 0
+        ? report[pgtEndIndex]
+        : null;
 
 
         // =================================================
@@ -9170,8 +9617,11 @@ for (let i = 0; i < report.length; i++) {
             },
 
 
-            rows:
-                report,
+           rows:
+    report,
+
+pgtRows:
+    pgtReport,
 
 
             totals: {
