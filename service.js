@@ -10529,6 +10529,15 @@ async function getTodayGenerationTest(stationId) {
         throw error;
     }
 }
+
+const Delete=async(req,res)=>{
+    try{
+     const data=await getDevices()
+     console.log(data)
+    }catch(error){ 
+        console.log(error)
+    }
+}
 // ================= EXPORT =================
 
 module.exports={
@@ -10545,7 +10554,6 @@ getGraph,
  getPgtInverterEnergy,
  getAllDeyeBuildingStartDates,
 getDeyeBuildingStartDate,
-
  getPgtReport,
  getNLCILPgtStations,
  getNUPPLPgtReport,

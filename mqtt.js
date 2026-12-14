@@ -584,37 +584,41 @@ async function loadCumulativeFromDatabase() {
             // 2. Latest row -> restore previous sensor values
             // =====================================================
 
-            const result = await db.query(`
-                SELECT
-                    cumulative_irradiance,
-                    inclined_cumulative,
-                    irradiance,
-                    inclined_irradiance,
-                    temperature,
-                    mqtt_timestamp,
+const result = await db.query(`
+    SELECT
+        cumulative_irradiance,
+        inclined_cumulative,
+        irradiance,
+        inclined_irradiance,
+        temperature,
+        mqtt_timestamp,
 
-                    MAX(COALESCE(cumulative_irradiance, 0))
-                        OVER () AS max_horizontal_cumulative,
+        MAX(COALESCE(cumulative_irradiance, 0))
+            OVER () AS max_horizontal_cumulative,
 
-                    MAX(COALESCE(inclined_cumulative, 0))
-                        OVER () AS max_inclined_cumulative
+        MAX(COALESCE(inclined_cumulative, 0))
+            OVER () AS max_inclined_cumulative
 
-                FROM weather_logs
+    FROM weather_logs
 
-                WHERE UPPER(TRIM(campus)) = $1
+    WHERE UPPER(TRIM(campus)) = $1
 
-                AND (
-                    to_timestamp(mqtt_timestamp / 1000)
-                    AT TIME ZONE 'Asia/Kolkata'
-                )::date = (
-                    CURRENT_TIMESTAMP
-                    AT TIME ZONE 'Asia/Kolkata'
-                )::date
+    AND (
+        TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+        AT TIME ZONE 'Asia/Kolkata'
+    )::date = (
+        CURRENT_TIMESTAMP
+        AT TIME ZONE 'Asia/Kolkata'
+    )::date
 
-                ORDER BY mqtt_timestamp DESC
+    -- NLCIL: Ignore PGT start marker while restoring
+   // Ignore PGT start marker for ALL campuses
+AND COALESCE(is_pgt_start, FALSE) = FALSE
 
-                LIMIT 1
-            `, [campus]);
+ORDER BY mqtt_timestamp DESC
+LIMIT 1
+`, [campus]);
+
 
 
             const memory = weatherCalculation[campus];
@@ -696,8 +700,8 @@ async function loadCumulativeFromDatabase() {
             // 6.25
             // =====================================================
 
-            memory.cumulativeEnergy =
-                Number(row.max_horizontal_cumulative) || 0;
+  memory.cumulativeEnergy =
+    Number(row.max_horizontal_cumulative) || 0;
 
 
             // =====================================================
@@ -740,9 +744,8 @@ async function loadCumulativeFromDatabase() {
                 // RESTORE MAX INCLINED CUMULATIVE
                 // =============================================
 
-                memory.inclinedCumulative =
-                    Number(row.max_inclined_cumulative) || 0;
-
+             memory.inclinedCumulative =
+    Number(row.max_inclined_cumulative) || 0;
 
                 // =============================================
                 // LATEST GII VALUE
@@ -1399,9 +1402,10 @@ giiCalculation.inclinedCumulative
 
 // =====================================================
 // WEATHER 15 MINUTE DATABASE SAVE
+// TA BUILDING STYLE
+// DAILY CUMULATIVE + 15 MIN SNAPSHOT
 // =====================================================
-// =====================================================
-// WEATHER 15 MINUTE DATABASE SAVE
+
 async function saveWeather15Minute(campus, saveTime) {
 
     const memory = weatherCalculation[campus];
@@ -1410,56 +1414,149 @@ async function saveWeather15Minute(campus, saveTime) {
         return;
     }
 
+    // No valid MQTT data
     if (!memory.hasData) {
+        return;
+    }
 
-       
+    // =========================================
+    // DATE VALIDATION
+    // =========================================
+
+    if (!memory.latestTimestamp) {
+        return;
+    }
+
+    const saveDate = getISTDateKey(saveTime);
+
+    const mqttDate = getISTDateKey(
+        memory.latestTimestamp
+    );
+
+    // Never save previous-day data
+    if (
+        mqttDate !== saveDate ||
+        memory.calculationDate !== saveDate
+    ) {
+
+        console.log(
+            `SKIP OLD DAY DATA: ${campus}`,
+            {
+                saveDate,
+                mqttDate,
+                calculationDate: memory.calculationDate
+            }
+        );
 
         return;
     }
 
-    const irradiance = memory.latestIrradiance;
-    const temperature = memory.latestTemperature;
-const hasInclined =
-    campus === "NLCIL" ||
-    campus === "NUPPL" ||
-    campus === "BTPS" ||
-    campus === "NTPL";
+    // =========================================
+    // STALE MQTT VALIDATION
+    // =========================================
 
-const inclinedIrradiance =
-    hasInclined ? memory.latestInclinedIrradiance : 0;
+    const age =
+        saveTime.getTime() -
+        memory.latestTimestamp.getTime();
 
-const inclinedCumulative =
-    hasInclined ? memory.inclinedCumulative : 0;
+    if (age < 0 || age > 60000) {
+
+        console.log(
+            `SKIP STALE MQTT: ${campus}`,
+            age
+        );
+
+        return;
+    }
+
+    // =========================================
+    // LATEST SENSOR VALUES
+    // =========================================
+
+    const irradiance =
+        memory.latestIrradiance;
+
+    const temperature =
+        memory.latestTemperature;
+
+    const hasInclined =
+        campus === "NLCIL" ||
+        campus === "NUPPL" ||
+        campus === "BTPS" ||
+        campus === "NTPL";
+
+    const inclinedIrradiance =
+        hasInclined
+            ? memory.latestInclinedIrradiance
+            : 0;
+
+    // =========================================
+    // DAILY CUMULATIVE
+    // DO NOT RESET HERE
+    // =========================================
+
+    const horizontalCumulative =
+        memory.cumulativeEnergy;
+
+    const inclinedCumulative =
+        hasInclined
+            ? memory.inclinedCumulative
+            : 0;
+
     try {
+
+        // =====================================
+        // SAVE 15 MINUTE SNAPSHOT
+        // =====================================
 
         await saveWeather(
             campus,
             irradiance,
             temperature,
             saveTime,
-            memory.cumulativeEnergy,
+            horizontalCumulative,
             inclinedIrradiance,
             inclinedCumulative
         );
 
-        // Normal 15-min interval reset
+        console.log(
+            `15 MIN WEATHER SAVED: ${campus}`,
+            {
+                time: saveTime.toISOString(),
+                horizontal: irradiance,
+                horizontalCumulative:
+                    horizontalCumulative.toFixed(3),
+                inclinedCumulative:
+                    inclinedCumulative.toFixed(3)
+            }
+        );
+
+        // =====================================
+        // RESET ONLY INTERVAL ENERGY
+        // =====================================
+
         memory.intervalEnergy = 0;
 
-        // NUPPL inclined interval reset
-   if (hasInclined) {
-    memory.inclinedIntervalEnergy = 0;
-}
+        if (hasInclined) {
+            memory.inclinedIntervalEnergy = 0;
+        }
 
-       
+        // IMPORTANT:
+        // cumulativeEnergy NOT RESET
+        // inclinedCumulative NOT RESET
+        // previousIrradiance NOT RESET
+        // previousTimestamp NOT RESET
 
     } catch (err) {
 
         console.log(
-            `❌ ${campus} 15-MIN SAVE ERROR:`,
+            `15 MIN SAVE ERROR: ${campus}`,
             err.message
         );
+
     }
 }
+
 
 function resetGIIMemory() {
 
@@ -1751,22 +1848,23 @@ if (topic === "ntpl/rx") {
     );
 }
 
-    // =========================================
-    // PROCESS NTPL WEATHER
-    // ANY PARAMETER UPDATE
-    // =========================================
+   // =========================================
+// NTPL WEATHER CALCULATION
+// CALCULATE ONLY WHEN PARAM_3 ARRIVES
+// SAME TRIGGER AS NUPPL AND BTPS
+// =========================================
+
+if (status.Param_3 !== undefined) {
 
     processWeather(
         "NTPL",
-
         latestWeather.NTPL.irradiance,
-
         latestWeather.NTPL.temperature,
-
         latestWeather.NTPL.mqttTimestamp,
-
         latestWeather.NTPL.inclinedIrradiance
     );
+
+}
 
 
   

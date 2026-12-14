@@ -267,15 +267,6 @@ router.get(
 
 
 
-
-
-
-
-
-
-
-
-
 // WEATHER BY CAMPUS
 
 router.get("/weather/:campus", authorizeCampus, async (req, res) => {
