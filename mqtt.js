@@ -1473,6 +1473,14 @@ async function saveWeather15Minute(campus, saveTime) {
         saveTime.getTime() -
         memory.latestTimestamp.getTime();
 
+        console.log("⏱️ NLCIL TIMESTAMP CHECK:", {
+    campus,
+    systemTime: saveTime.toISOString(),
+    mqttTime: memory.latestTimestamp.toISOString(),
+    ageMilliseconds: age,
+    ageSeconds: age / 1000
+});
+
     if (age < 0 || age > 60000) {
 
         console.log(
@@ -1518,6 +1526,15 @@ async function saveWeather15Minute(campus, saveTime) {
             : 0;
 
     try {
+
+        console.log("🚀 WEATHER INSERT ATTEMPT:", {
+    campus,
+    irradiance,
+    temperature,
+    inclinedIrradiance,
+    horizontalCumulative,
+    inclinedCumulative
+});
 
         // =====================================
         // SAVE 15 MINUTE SNAPSHOT
@@ -1626,6 +1643,14 @@ if (topic === "test/rx") {
     const subDeviceId =
         data.payload?.[0]?.subDeviceId;
 
+        console.log("📥 TEST/RX DATA:", {
+    subDeviceId,
+    Param_1: status.Param_1,
+    Param_2: status.Param_2,
+    Param_3: status.Param_3,
+    mqttTimestamp
+});
+
     // -----------------------------------------
     // HORIZONTAL SENSOR
     // -----------------------------------------
@@ -1718,14 +1743,20 @@ void checkPgtGhiWatcher(
         // NLCIL CALCULATION
         // -------------------------------------
 
-        processWeather(
-            "NLCIL",
-            weather.irradiance,
-            weather.temperature,
-            weather.mqttTimestamp,
-            weather.inclinedIrradiance
-        );
-
+       processWeather(
+    "NLCIL",
+    weather.irradiance,
+    weather.temperature,
+    Date.now(),
+    weather.inclinedIrradiance
+);
+        
+        console.log("✅ NLCIL WEATHER PROCESSED:", {
+    horizontal: weather.irradiance,
+    temperature: weather.temperature,
+    inclined: weather.inclinedIrradiance,
+    timestamp: weather.mqttTimestamp
+});
         // -------------------------------------
         // NLCIC CALCULATION
         // -------------------------------------
