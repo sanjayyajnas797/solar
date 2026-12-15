@@ -574,6 +574,120 @@ async function loadCumulativeFromDatabase() {
         "BTPS"
     ];
 
+        // =====================================================
+    // LIBRARY GII - RESTORE CUMULATIVE AFTER RESTART
+    // =====================================================
+
+    try {
+
+        const giiResult = await db.query(`
+            SELECT
+                horizontal_irradiance,
+                inclined_irradiance,
+                temperature,
+                mqtt_timestamp,
+
+                MAX(COALESCE(horizontal_cumulative, 0))
+                    OVER () AS max_horizontal_cumulative,
+
+                MAX(COALESCE(inclined_cumulative, 0))
+                    OVER () AS max_inclined_cumulative
+
+            FROM gii_weather_logs
+
+            WHERE (
+                TO_TIMESTAMP(mqtt_timestamp / 1000.0)
+                AT TIME ZONE 'Asia/Kolkata'
+            )::date = (
+                CURRENT_TIMESTAMP
+                AT TIME ZONE 'Asia/Kolkata'
+            )::date
+
+            AND COALESCE(is_pgt_start, FALSE) = FALSE
+
+            ORDER BY mqtt_timestamp DESC
+            LIMIT 1
+        `);
+
+        if (giiResult.rows.length > 0) {
+
+            const row = giiResult.rows[0];
+
+            const restoredTime =
+                new Date(Number(row.mqtt_timestamp));
+
+            giiCalculation.horizontalCumulative =
+                Number(row.max_horizontal_cumulative) || 0;
+
+            giiCalculation.inclinedCumulative =
+                Number(row.max_inclined_cumulative) || 0;
+
+            giiCalculation.previousHorizontal =
+                Number(row.horizontal_irradiance) || 0;
+
+            giiCalculation.previousInclined =
+                Number(row.inclined_irradiance) || 0;
+
+            giiCalculation.previousTimestamp =
+                restoredTime;
+
+            giiCalculation.latestHorizontal =
+                Number(row.horizontal_irradiance) || 0;
+
+            giiCalculation.latestInclined =
+                Number(row.inclined_irradiance) || 0;
+
+            giiCalculation.latestTemperature =
+                Number(row.temperature) || 0;
+
+            giiCalculation.latestTimestamp =
+                restoredTime;
+
+            giiCalculation.calculationDate =
+                getISTDateKey(restoredTime);
+
+            giiCalculation.intervalStart =
+                restoredTime;
+
+            giiCalculation.horizontalEnergy = 0;
+            giiCalculation.inclinedEnergy = 0;
+
+            giiHasData = false;
+
+            console.log("✅ LIBRARY GII RESTORED:", {
+                horizontalCumulative:
+                    giiCalculation.horizontalCumulative,
+
+                inclinedCumulative:
+                    giiCalculation.inclinedCumulative,
+
+                previousHorizontal:
+                    giiCalculation.previousHorizontal,
+
+                previousInclined:
+                    giiCalculation.previousInclined,
+
+                previousTimestamp:
+                    restoredTime
+            });
+
+        } else {
+
+            console.log(
+                "ℹ️ LIBRARY GII: No today's DB record. Starting fresh."
+            );
+
+        }
+
+    } catch (err) {
+
+        console.error(
+            "❌ LIBRARY GII RESTORE ERROR:",
+            err.message
+        );
+
+    }
+
     for (const campus of campuses) {
 
         try {
@@ -864,6 +978,10 @@ function processWeather(
 
     const now = getDate(mqttTimestamp);
 
+    if (campus === "NTPL") {
+    
+}
+
    // ==========================================
 // IGNORE OLD / RETAINED MQTT DATA
 // ==========================================
@@ -1130,7 +1248,11 @@ async function processGII(
     mqttTimestamp
 ) {
 
-    const now = getDate(mqttTimestamp);
+  let now = getDate(mqttTimestamp);
+
+if (campus === "NTPL") {
+    now = new Date();
+}
     // =========================================
 // NEW DAY CHECK
 // =========================================
@@ -1414,19 +1536,7 @@ async function saveWeather15Minute(campus, saveTime) {
         return;
     }
 
-    console.log("NLCIL DATABASE DEBUG:", {
-    campus,
-    hasData: memory.hasData,
-    latestIrradiance: memory.latestIrradiance,
-    latestInclinedIrradiance: memory.latestInclinedIrradiance,
-    latestTemperature: memory.latestTemperature,
-    latestTimestamp: memory.latestTimestamp,
-    calculationDate: memory.calculationDate,
-    saveTime,
-    age: memory.latestTimestamp
-        ? saveTime.getTime() - memory.latestTimestamp.getTime()
-        : null
-});
+   
 
     // No valid MQTT data
     if (!memory.hasData) {
@@ -1473,13 +1583,7 @@ async function saveWeather15Minute(campus, saveTime) {
         saveTime.getTime() -
         memory.latestTimestamp.getTime();
 
-        console.log("⏱️ NLCIL TIMESTAMP CHECK:", {
-    campus,
-    systemTime: saveTime.toISOString(),
-    mqttTime: memory.latestTimestamp.toISOString(),
-    ageMilliseconds: age,
-    ageSeconds: age / 1000
-});
+       
 
     if (age < 0 || age > 60000) {
 
@@ -1527,14 +1631,7 @@ async function saveWeather15Minute(campus, saveTime) {
 
     try {
 
-        console.log("🚀 WEATHER INSERT ATTEMPT:", {
-    campus,
-    irradiance,
-    temperature,
-    inclinedIrradiance,
-    horizontalCumulative,
-    inclinedCumulative
-});
+      
 
         // =====================================
         // SAVE 15 MINUTE SNAPSHOT
@@ -1751,12 +1848,7 @@ void checkPgtGhiWatcher(
     weather.inclinedIrradiance
 );
         
-        console.log("✅ NLCIL WEATHER PROCESSED:", {
-    horizontal: weather.irradiance,
-    temperature: weather.temperature,
-    inclined: weather.inclinedIrradiance,
-    timestamp: weather.mqttTimestamp
-});
+       
         // -------------------------------------
         // NLCIC CALCULATION
         // -------------------------------------
