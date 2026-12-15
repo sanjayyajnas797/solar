@@ -612,7 +612,7 @@ const result = await db.query(`
     )::date
 
     -- NLCIL: Ignore PGT start marker while restoring
-   // Ignore PGT start marker for ALL campuses
+  -- Ignore PGT start marker for ALL campuses
 AND COALESCE(is_pgt_start, FALSE) = FALSE
 
 ORDER BY mqtt_timestamp DESC
@@ -1413,6 +1413,20 @@ async function saveWeather15Minute(campus, saveTime) {
     if (!memory) {
         return;
     }
+
+    console.log("NLCIL DATABASE DEBUG:", {
+    campus,
+    hasData: memory.hasData,
+    latestIrradiance: memory.latestIrradiance,
+    latestInclinedIrradiance: memory.latestInclinedIrradiance,
+    latestTemperature: memory.latestTemperature,
+    latestTimestamp: memory.latestTimestamp,
+    calculationDate: memory.calculationDate,
+    saveTime,
+    age: memory.latestTimestamp
+        ? saveTime.getTime() - memory.latestTimestamp.getTime()
+        : null
+});
 
     // No valid MQTT data
     if (!memory.hasData) {
