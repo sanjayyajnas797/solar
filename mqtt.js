@@ -1250,9 +1250,7 @@ async function processGII(
 
   let now = getDate(mqttTimestamp);
 
-if (campus === "NTPL") {
-    now = new Date();
-}
+
     // =========================================
 // NEW DAY CHECK
 // =========================================

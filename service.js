@@ -2274,11 +2274,12 @@ async function getPgtReport(
                         'YYYY-MM-DD HH24:MI:SS'
                     ) AS time,
 
-                    irradiance AS horizontal_irradiance,
-                    inclined_irradiance,
-                    temperature,
-                    inclined_cumulative,
-                    is_pgt_start
+                  irradiance AS horizontal_irradiance,
+inclined_irradiance,
+temperature,
+cumulative_irradiance AS horizontal_cumulative,
+inclined_cumulative,
+is_pgt_start
 
                 FROM weather_logs
 
@@ -2303,11 +2304,12 @@ async function getPgtReport(
                         'YYYY-MM-DD HH24:MI:SS'
                     ) AS time,
 
-                    horizontal_irradiance,
-                    inclined_irradiance,
-                    temperature,
-                    inclined_cumulative,
-                    is_pgt_start
+                 horizontal_irradiance,
+inclined_irradiance,
+temperature,
+horizontal_cumulative,
+inclined_cumulative,
+is_pgt_start
 
                 FROM gii_weather_logs
 
@@ -2367,6 +2369,18 @@ async function getPgtReport(
                     row.inclined_cumulative !== undefined
                         ? Number(row.inclined_cumulative)
                         : null,
+
+                        horizontalCumulative:
+    row.horizontal_cumulative !== null &&
+    row.horizontal_cumulative !== undefined
+        ? Number(row.horizontal_cumulative)
+        : null,
+
+inclinedCumulative:
+    row.inclined_cumulative !== null &&
+    row.inclined_cumulative !== undefined
+        ? Number(row.inclined_cumulative)
+        : null,
 
                 isPgtStart:
                     row.is_pgt_start === true
@@ -3597,60 +3611,37 @@ ORDER BY created_at ASC
                 `,
                 [date]
             );
+const weatherData =
+    rows.map(row => ({
+        time: row.time,
 
+        ghi:
+            row.horizontal_irradiance != null
+                ? Number(row.horizontal_irradiance)
+                : null,
 
-        const weatherData =
-            weatherResult.rows.map(
-                row => ({
+        gii:
+            row.inclined_irradiance != null
+                ? Number(row.inclined_irradiance)
+                : null,
 
-                    time:
-                        row.time,
+        moduleTemp:
+            row.temperature != null
+                ? Number(row.temperature)
+                : null,
 
-                    ghi:
-                        row.irradiance !== null &&
-                        row.irradiance !== undefined
-                            ? Number(
-                                row.irradiance
-                            )
-                            : null,
+        horizontalCumulative:
+            row.horizontal_cumulative != null
+                ? Number(row.horizontal_cumulative)
+                : null,
 
-                    gii:
-                        row.inclined_irradiance !== null &&
-                        row.inclined_irradiance !== undefined
-                            ? Number(
-                                row.inclined_irradiance
-                            )
-                            : null,
+        inclinedCumulative:
+            row.inclined_cumulative != null
+                ? Number(row.inclined_cumulative)
+                : null,
 
-                    moduleTemp:
-                        row.temperature !== null &&
-                        row.temperature !== undefined
-                            ? Number(
-                                row.temperature
-                            )
-                            : null,
-
-                    cumulative:
-                        row.cumulative_irradiance !== null &&
-                        row.cumulative_irradiance !== undefined
-                            ? Number(
-                                row.cumulative_irradiance
-                            )
-                            : null,
-
-                    inclinedCumulative:
-                        row.inclined_cumulative !== null &&
-                        row.inclined_cumulative !== undefined
-                            ? Number(
-                                row.inclined_cumulative
-                            )
-                            : null,
-
-                            isPgtStart:
-    row.is_pgt_start === true
-
-                })
-            );
+        isPgtStart: row.is_pgt_start === true
+    }));
 
 
       
@@ -3781,6 +3772,9 @@ ORDER BY created_at ASC
                     moduleTemp:
                         nearestWeather.moduleTemp,
 
+                        horizontalCumulative: nearestWeather.horizontalCumulative,
+inclinedCumulative: nearestWeather.inclinedCumulative,
+
                     inverterEnergy:
                         inverterRow.inverterEnergy,
                         inverterPowerKw:
@@ -3821,6 +3815,9 @@ ORDER BY created_at ASC
 
                     moduleTemp:
                         null,
+
+                        horizontalCumulative: null,
+inclinedCumulative: null,
 
                     inverterEnergy:
                         inverterRow.inverterEnergy,
@@ -3921,6 +3918,9 @@ const watcherRows = weatherData
             ghi: row.ghi,
             gii: row.gii,
             moduleTemp: row.moduleTemp,
+
+            horizontalCumulative: row.horizontalCumulative,
+inclinedCumulative: row.inclinedCumulative,
 
             inverterEnergy: usableInverter
                 ? usableInverter.inverterEnergy ?? null
