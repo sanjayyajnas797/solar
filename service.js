@@ -1521,89 +1521,161 @@ async function getReportData(
 
 }
 
-// ================= CAMPUS CONSOLIDATED REPORT =================
-// ================= CAMPUS CONSOLIDATED REPORT =================
+
+// =====================================================
+// CAMPUS CONSOLIDATED GENERATION REPORT
+// GENERATION + LIVE STATUS + INSTALLED CAPACITY
+// NO PGT API
+// =====================================================
+
 async function getCampusReport(campus, fromDate, toDate) {
 
     try {
 
-        // 1. Get all buildings
+        const selectedCampus = String(campus)
+            .trim()
+            .toUpperCase();
+
+        // 1. GET LIVE BUILDINGS
         const buildings = await getSubBuildings();
 
-        // 2. Filter selected campus
+        // 2. FILTER SELECTED CAMPUS
         const campusBuildings = buildings.filter(
-            b =>
-                String(b.campus).trim().toUpperCase() ===
-                String(campus).trim().toUpperCase()
+            building =>
+                String(building.campus || "")
+                    .trim()
+                    .toUpperCase() === selectedCampus
         );
 
-       
+        if (!campusBuildings.length) {
+            throw new Error(
+                `No buildings found for ${selectedCampus}`
+            );
+        }
 
-    
-
-        // 3. Load all buildings
+        // 3. GET REPORT FOR EACH BUILDING
         const buildingReports = await Promise.all(
 
-            campusBuildings.map(async (building) => {
+            campusBuildings.map(async building => {
+
+                const stationId =
+                    building.stationId || building.id;
+
+                const buildingName =
+                    building.name ||
+                    building.buildingName ||
+                    "-";
+
+                // ---------------------------------
+                // INSTALLED DC CAPACITY
+                // ---------------------------------
+
+                let installedDcCapacity = null;
+
+                if (selectedCampus === "NLCIL") {
+
+                    installedDcCapacity =
+                        getInstalledDcCapacity(buildingName);
+
+                }
+                else if (selectedCampus === "NUPPL") {
+
+                    installedDcCapacity =
+                        getNUPPLInstalledDcCapacity(buildingName);
+
+                }
+                else if (selectedCampus === "NTPL") {
+
+                    installedDcCapacity =
+                        getNTPLInstalledDcCapacity(buildingName);
+
+                }
+                else if (selectedCampus === "BTPS") {
+
+                    installedDcCapacity =
+                        getBTPSInstalledDcCapacity(buildingName);
+
+                }
+
+                // ---------------------------------
+                // LIVE SYSTEM STATUS
+                // ---------------------------------
+
+                const status = String(
+                    building.status || "UNKNOWN"
+                ).trim().toUpperCase();
 
                 try {
 
-                    
+                    // ---------------------------------
+                    // GENERATION DATE RANGE
+                    // ---------------------------------
 
                     const report = await getReportData(
-                        building.stationId,
+                        stationId,
                         fromDate,
                         toDate
                     );
 
-                    // 4. Calculate cumulative generation
+                    if (!Array.isArray(report)) {
+                        throw new Error(
+                            `Invalid report data for ${buildingName}`
+                        );
+                    }
+
                     const totalGeneration = report.reduce(
-                        (total, item) => {
-
-                            return (
-                                total +
-                                Number(item?.generation || 0)
-                            );
-
-                        },
+                        (total, item) =>
+                            total +
+                            Number(item?.generation || 0),
                         0
                     );
 
                     return {
 
-                        buildingName:
-                            building.name ||
-                            building.buildingName ||
-                            `Building ${building.stationId}`,
+                        buildingName,
 
-                        stationId:
-                            building.stationId,
+                        stationId,
 
-                        generation:
-                            Number(totalGeneration.toFixed(2))
+                        generation: Number(
+                            totalGeneration.toFixed(2)
+                        ),
+
+                        status,
+
+                        installedDcCapacity:
+                            installedDcCapacity !== null &&
+                            installedDcCapacity !== undefined
+                                ? Number(installedDcCapacity)
+                                : null
 
                     };
 
                 }
                 catch (err) {
 
-                    console.log(
-                        `Building failed: ${building.name}`,
+                    console.error(
+                        "BUILDING REPORT ERROR:",
+                        buildingName,
                         err.message
                     );
 
-                    // Don't stop other buildings
                     return {
 
-                        buildingName:
-                            building.name ||
-                            building.buildingName ||
-                            `Building ${building.stationId}`,
+                        buildingName,
 
-                        stationId:
-                            building.stationId,
+                        stationId,
 
-                        generation: 0
+                        generation: 0,
+
+                        status,
+
+                        installedDcCapacity:
+                            installedDcCapacity !== null &&
+                            installedDcCapacity !== undefined
+                                ? Number(installedDcCapacity)
+                                : null,
+
+                        reportError: true
 
                     };
 
@@ -1613,51 +1685,35 @@ async function getCampusReport(campus, fromDate, toDate) {
 
         );
 
-
-        // 5. Campus total
+        // 4. CAMPUS TOTAL GENERATION
         const campusTotal = buildingReports.reduce(
-            (total, building) => {
-
-                return (
-                    total +
-                    Number(building.generation || 0)
-                );
-
-            },
+            (total, building) =>
+                total + Number(building.generation || 0),
             0
         );
 
+        // 5. FINAL RESPONSE
+        return {
 
-        // 6. Final response
-        const result = {
+            campus: selectedCampus,
 
-            campus: campus,
+            fromDate,
 
-            fromDate: fromDate,
+            toDate,
 
-            toDate: toDate,
-
-            totalGeneration:
-                Number(campusTotal.toFixed(2)),
+            totalGeneration: Number(
+                campusTotal.toFixed(2)
+            ),
 
             buildings: buildingReports
 
         };
 
-
-        console.log(
-            "FINAL CAMPUS REPORT:",
-            JSON.stringify(result, null, 2)
-        );
-
-
-        return result;
-
     }
     catch (err) {
 
-        console.log(
-            "Campus Report Error:",
+        console.error(
+            "CAMPUS REPORT ERROR:",
             err.message
         );
 
@@ -1666,6 +1722,7 @@ async function getCampusReport(campus, fromDate, toDate) {
     }
 
 }
+
 // ================= PGT INVERTER ENERGY =================
 
 // ================= PGT INVERTER ENERGY =================

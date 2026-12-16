@@ -54,78 +54,65 @@ function Report() {
     // GET BUILDINGS
     // =====================================================
 
-    const loadBuildings = async () => {
+  
+const loadBuildings = async () => {
+    try {
+        setLoadingBuildings(true);
+        setBuildings([]);
+        setSelectedBuilding("");
 
-        try {
+        const token = localStorage.getItem("token");
 
-            setLoadingBuildings(true);
-
-            setBuildings([]);
-            setSelectedBuilding("");
-
-            console.log(
-                "Loading buildings for campus:",
-                campus
-            );
-
-           const token = localStorage.getItem("token");
-
-if (!token) {
-    throw new Error("Authentication token not found. Please login again.");
-}
-
-const res = await axios.get(
-    `${API_BASE}/pgt/stations`,
-    {
-        params: {
-            campus: campus
-        },
-        headers: {
-            Authorization: `Bearer ${token}`
+        if (!token) {
+            throw new Error("Authentication token not found. Please login again.");
         }
+
+        const res = await axios.get(
+            `${API_BASE}/sub-buildings`,
+            {
+                headers: {
+                    Authorization: `Bearer ${token}`
+                }
+            }
+        );
+
+        const allBuildings = Array.isArray(res.data)
+            ? res.data
+            : [];
+
+        // Only selected campus buildings
+        const data = allBuildings
+            .filter(item =>
+                String(item.campus || "").trim().toUpperCase() ===
+                String(campus).trim().toUpperCase()
+            )
+            .map(item => ({
+                ...item,
+                stationId: item.stationId || item.id,
+                buildingName: item.buildingName || item.name
+            }));
+
+        setBuildings(data);
+
+        console.log("Campus Buildings:", data);
+
+    } catch (err) {
+        console.error("Building Load Error:", err);
+
+        alert(
+            err?.response?.data?.message ||
+            err?.response?.data?.error ||
+            err.message ||
+            "Buildings Load Failed"
+        );
+
+    } finally {
+        setLoadingBuildings(false);
     }
-);
-            console.log(
-                "Buildings Response:",
-                res.data
-            );
-
-            const data = Array.isArray(res.data)
-                ? res.data
-                : res.data?.buildings || [];
-
-            setBuildings(data);
-
-        }
-        catch (err) {
-
-            console.error(
-                "Building Load Error:",
-                err
-            );
-
-            alert(
-                err?.response?.data?.error ||
-                "Buildings Load Failed"
-            );
-
-        }
-        finally {
-
-            setLoadingBuildings(false);
-
-        }
-
-    };
+};
 
 
 const generateReport = async () => {
-
-
-
-    // -------------------------------------------------
-    // VALIDATION
-    // -------------------------------------------------
 
     if (!selectedBuilding) {
         alert("Please Select Building");
@@ -142,272 +129,144 @@ const generateReport = async () => {
         return;
     }
 
-    // -------------------------------------------------
-    // ALL BUILDINGS
-    // PGT SUMMARY IS SINGLE DATE
-    // -------------------------------------------------
+    const isAll = selectedBuilding === "ALL";
 
-    if (
-        selectedBuilding === "ALL" &&
-        fromDate !== toDate
-    ) {
-        alert(
-            "For All Buildings PGT Report, From Date and To Date must be the same."
+    const building = isAll
+        ? null
+        : buildings.find(
+            item =>
+                String(item.stationId) ===
+                String(selectedBuilding)
         );
-        return;
-    }
 
-    // -------------------------------------------------
-    // SELECTED BUILDING
-    // -------------------------------------------------
-
-    const building =
-        selectedBuilding === "ALL"
-            ? null
-            : buildings.find(
-                item =>
-                    String(item.stationId) ===
-                    String(selectedBuilding)
-            );
-
-    if (
-        selectedBuilding !== "ALL" &&
-        !building
-    ) {
+    if (!isAll && !building) {
         alert("Selected Building Not Found");
         return;
     }
 
-    console.log(
-        "Selected Building:",
-        building
-    );
+    const token = localStorage.getItem("token");
 
-    // -------------------------------------------------
-    // START LOADING
-    // -------------------------------------------------
+    if (!token) {
+        alert("Authentication token missing. Please login again.");
+        return;
+    }
 
     setLoadingReport(true);
     setProgress(10);
     setReportData([]);
     setTotalGeneration(0);
 
+    const progressTimer = setInterval(() => {
+        setProgress(prev => prev >= 90 ? prev : prev + 5);
+    }, 300);
+
     try {
 
-        const token = localStorage.getItem("token");
-
-if (!token) {
-    throw new Error("Authentication token missing. Please login again.");
-}
-
-const authConfig = {
-    headers: {
-        Authorization: `Bearer ${token}`
-    }
-};
-
-        // -------------------------------------------------
-        // SMOOTH PROGRESS
-        // -------------------------------------------------
-
-        const progressTimer =
-            setInterval(() => {
-
-                setProgress(prev => {
-
-                    if (prev >= 90) {
-                        return prev;
-                    }
-
-                    return prev + 10;
-
-                });
-
-            }, 200);
+        const authConfig = {
+            headers: {
+                Authorization: `Bearer ${token}`
+            }
+        };
 
         let res;
 
-        // =================================================
-        // ALL BUILDINGS
-        // NEW CAMPUS PGT API
-        // =================================================
+        // =====================================
+        // ALL BUILDINGS - GENERATION ONLY
+        // =====================================
 
-        if (selectedBuilding === "ALL") {
+        if (isAll) {
 
-            console.log(
-                "Calling Campus PGT API"
+            res = await axios.get(
+                `${API_BASE}/report/campus/${campus}`,
+                {
+                    params: {
+                        from: fromDate,
+                        to: toDate
+                    },
+                    ...authConfig
+                }
             );
 
-            console.log(
-                "Campus:",
-                campus
-            );
+            const data = res.data?.buildings;
 
-            console.log(
-                "Date:",
-                fromDate
-            );
+            if (!Array.isArray(data)) {
+                throw new Error("Invalid Campus Report Response");
+            }
 
-           // ALL BUILDINGS
-res = await axios.get(
-    `${API_BASE}/report/campus-pgt/${campus}`,
-    {
-        params: {
-            date: fromDate
-        },
-        ...authConfig
-    }
-);
-
-            console.log(
-                "Campus PGT Response:",
-                res.data
-            );
-
-            // ---------------------------------------------
-            // NEW API RESPONSE
-            // ---------------------------------------------
-
-            const data =
-                Array.isArray(res.data?.buildings)
-                    ? res.data.buildings
-                    : [];
+            if (data.length === 0) {
+                throw new Error("No buildings found for selected campus");
+            }
 
             setReportData(data);
 
-            // ---------------------------------------------
-            // TOTAL GENERATION
-            // ---------------------------------------------
-
-            const total =
-                data.reduce(
-                    (sum, item) =>
-                        sum +
-                        Number(
-                            item?.generation || 0
-                        ),
-                    0
-                );
-
-            setTotalGeneration(total);
+            // Use backend calculated campus total
+            setTotalGeneration(
+                Number(res.data.totalGeneration || 0)
+            );
 
         }
 
-        // =================================================
+        // =====================================
         // INDIVIDUAL BUILDING
-        // EXISTING API - DO NOT CHANGE
-        // =================================================
+        // =====================================
 
         else {
 
-            console.log(
-                "Calling Individual Building Report API"
+            res = await axios.get(
+                `${API_BASE}/report/${building.stationId}`,
+                {
+                    params: {
+                        from: fromDate,
+                        to: toDate
+                    },
+                    ...authConfig
+                }
             );
 
-            console.log(
-                "Station ID:",
-                building.stationId
-            );
+            const data = Array.isArray(res.data)
+                ? res.data
+                : res.data?.data || [];
 
-            console.log(
-                "From:",
-                fromDate
-            );
-
-            console.log(
-                "To:",
-                toDate
-            );
-
-           // INDIVIDUAL BUILDING
-res = await axios.get(
-    `${API_BASE}/report/${building.stationId}`,
-    {
-        params: {
-            from: fromDate,
-            to: toDate
-        },
-        ...authConfig
-    }
-);
-
-            console.log(
-                "Individual Building Response:",
-                res.data
-            );
-
-            const data =
-                Array.isArray(res.data)
-                    ? res.data
-                    : res.data?.data || [];
+            if (!data.length) {
+                throw new Error("No generation data found");
+            }
 
             setReportData(data);
 
-            // ---------------------------------------------
-            // EXISTING INDIVIDUAL TOTAL
-            // ---------------------------------------------
+            const total = data.reduce(
+                (sum, item) =>
+                    sum + Number(item?.generation || 0),
+                0
+            );
 
-            const total =
-                data.reduce(
-                    (sum, item) =>
-                        sum +
-                        Number(
-                            item?.generation || 0
-                        ),
-                    0
-                );
+            setTotalGeneration(Number(total.toFixed(2)));
 
-            setTotalGeneration(total);
         }
-
-        clearInterval(progressTimer);
 
         setProgress(100);
 
-        setTimeout(() => {
-            setLoadingReport(false);
-        }, 300);
+    } catch (err) {
 
-    }
-    catch (err) {
+        console.error("Report Error:", err);
 
-        console.error(
-            "Report Error:",
-            err
-        );
-
-        setLoadingReport(false);
+        setReportData([]);
+        setTotalGeneration(0);
         setProgress(0);
 
         alert(
             err?.response?.data?.error ||
+            err?.response?.data?.message ||
+            err.message ||
             "Report Load Failed"
         );
-    }
-};
 
+    } finally {
 
-// =====================================================
-// PGT PASS / FAIL RESULT
-// =====================================================
+        clearInterval(progressTimer);
+        setLoadingReport(false);
 
-const getPgtResult = (performanceRatio) => {
-
-    if (
-        performanceRatio === null ||
-        performanceRatio === undefined ||
-        performanceRatio === ""
-    ) {
-        return "-";
     }
 
-    const ratio = Number(performanceRatio);
-
-    if (!Number.isFinite(ratio)) {
-        return "-";
-    }
-
-    return ratio >= 75 ? "PASS" : "FAIL";
 };
 
     // =====================================================
@@ -763,96 +622,41 @@ const downloadPDF = () => {
 
 
     // =================================================
-    // ALL BUILDINGS
-    // =================================================
-if (selectedBuilding === "ALL") {
+ if (selectedBuilding === "ALL") {
 
-    tableHead = [
-        [
-            "S.No",
-            "Building Name",
-            "Generation",
-           "Performance Ratio\n75%+ = PASS",
-            "System Status"
-        ]
-    ];
+    tableHead = [[
+        "S.No",
+        "Building Name",
+        "Installed Capacity (kWp)",
+        "Generation (kWh)",
+        "System Status"
+    ]];
 
-    tableBody =
-        reportData.map(
-            (item, index) => [
-                index + 1,
+    tableBody = reportData.map((item, index) => [
+        index + 1,
+        item?.buildingName || "-",
 
-                item?.buildingName ||
-                item?.name ||
-                "-",
+        item?.installedDcCapacity !== null &&
+        item?.installedDcCapacity !== undefined
+            ? `${Number(item.installedDcCapacity).toFixed(2)} kWp`
+            : "-",
 
-                `${Number(
-                    item?.generation || 0
-                ).toFixed(2)} kWh`,
+        `${Number(item?.generation || 0).toFixed(2)} kWh`,
 
-              "",
+        String(item?.status || "UNKNOWN").toUpperCase()
+    ]);
 
-                String(
-                    item?.status ||
-                    "UNKNOWN"
-                ).toUpperCase()
-            ]
-        );
-
-    // TOTAL ROW
-    tableBody.push(
-        [
-            "",
-            "TOTAL GENERATION",
-            `${Number(
-                totalGeneration || 0
-            ).toFixed(2)} kWh`,
-            "",
-            ""
-        ]
-    );
-}
-    // =====================================================
-// INDIVIDUAL BUILDING
-// SAME AS REPORT PREVIEW
-// =====================================================
-
-else {
-
-    tableHead = [
-        [
-            "S.No",
-            "Date",
-            "Generation"
-        ]
-    ];
-
-    tableBody = reportData.map(
-        (item, index) => [
-
-            index + 1,
-
-            item?.date || "-",
-
-            `${Number(
-                item?.generation ?? 0
-            ).toFixed(2)} kWh`
-
-        ]
-    );
-
-    // TOTAL GENERATION ROW
     tableBody.push([
         "",
-        "TOTAL GENERATION",
-        `${Number(
-            totalGeneration || 0
-        ).toFixed(2)} kWh`
+        "TOTAL",
+        totalCapacity !== null
+            ? `${totalCapacity.toFixed(2)} kWp`
+            : "Incomplete",
+        `${Number(totalGeneration || 0).toFixed(2)} kWh`,
+        ""
     ]);
 
 }
-
-
     // =================================================
     // CREATE TABLE
     // =================================================
@@ -1207,6 +1011,23 @@ const selectedBuildingData =
 
 const isAllBuildings =
     selectedBuilding === "ALL";
+
+    // TOTAL INSTALLED CAPACITY
+const hasCompleteCapacity =
+    reportData.length > 0 &&
+    reportData.every(item =>
+        item?.installedDcCapacity !== null &&
+        item?.installedDcCapacity !== undefined &&
+        Number.isFinite(Number(item.installedDcCapacity))
+    );
+
+const totalCapacity = hasCompleteCapacity
+    ? reportData.reduce(
+        (sum, item) =>
+            sum + Number(item.installedDcCapacity),
+        0
+    )
+    : null;
 
 
     // =====================================================
@@ -1841,14 +1662,13 @@ const isAllBuildings =
                         Building Name
                     </th>
 
+                    <th>Installed Capacity</th>
+
                     <th>
                         Generation
                     </th>
 
-                    <th>
-                        Performance Ratio
-                         ≥ 75% = PASS
-                    </th>
+                 
 
                     <th>
                         System Status
@@ -1904,6 +1724,19 @@ const isAllBuildings =
                                     "-"}
                             </td>
 
+                            {/* INSTALLED DC CAPACITY */}
+
+<td>
+    <b>
+        {item?.installedDcCapacity !== null &&
+         item?.installedDcCapacity !== undefined
+            ? `${Number(
+                item.installedDcCapacity
+              ).toFixed(2)} kWp`
+            : "-"}
+    </b>
+</td>
+
 
                             {/* GENERATION */}
 
@@ -1918,48 +1751,7 @@ const isAllBuildings =
 
                            {/* PERFORMANCE RATIO + PASS / FAIL */}
 
-<td>
-    <div
-        style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: "12px"
-        }}
-    >
-        <span>
-            {item?.performanceRatio !== null &&
-             item?.performanceRatio !== undefined &&
-             item?.performanceRatio !== ""
-                ? `${Number(item.performanceRatio).toFixed(2)}%`
-                : "-"}
-        </span>
 
-        {Number.isFinite(Number(item?.performanceRatio)) &&
-         item?.performanceRatio !== null &&
-         item?.performanceRatio !== undefined &&
-         item?.performanceRatio !== "" && (
-            <span
-                style={{
-                    padding: "5px 14px",
-                    borderRadius: "20px",
-                    fontSize: "12px",
-                    fontWeight: "700",
-                    background:
-                        Number(item.performanceRatio) >= 75
-                            ? "#e8fff1"
-                            : "#ffeaea",
-                    color:
-                        Number(item.performanceRatio) >= 75
-                            ? "#159447"
-                            : "#d32f2f"
-                }}
-            >
-                {getPgtResult(item.performanceRatio)}
-            </span>
-        )}
-    </div>
-</td>
 
 
                             {/* BUILDING STATUS */}
@@ -2034,80 +1826,51 @@ const isAllBuildings =
         )}
 
 
-        {/* =============================================
-            TOTAL ROW - ALL BUILDINGS
-        ============================================= */}
+      <tr
+    style={{
+        fontWeight: "bold",
+        background: "#eaf8ef"
+    }}
+>
+    {selectedBuilding === "ALL" ? (
+        <>
+            <td colSpan={2} style={{ textAlign: "right" }}>
+                TOTAL
+            </td>
 
-        <tr
-            style={{
-                fontWeight: "bold",
-                background: "#eaf8ef"
-            }}
-        >
+            {/* CAPACITY TOTAL */}
+            <td>
+                <b style={{ color: "#159447" }}>
+                    {totalCapacity !== null
+                        ? `${totalCapacity.toFixed(2)} kWp`
+                        : "Incomplete"}
+                </b>
+            </td>
 
-            {selectedBuilding === "ALL" ? (
+            {/* GENERATION TOTAL */}
+            <td>
+                <b style={{ color: "#159447" }}>
+                    {Number(totalGeneration || 0).toFixed(2)} kWh
+                </b>
+            </td>
 
-                <>
+            {/* STATUS EMPTY */}
+            <td></td>
+        </>
+    ) : (
+        <>
+            <td colSpan={2} style={{ textAlign: "right" }}>
+                TOTAL GENERATION
+            </td>
 
-                    <td
-                        colSpan="4"
-                        style={{
-                            textAlign: "right"
-                        }}
-                    >
-                        TOTAL GENERATION
-                    </td>
-
-                    <td>
-
-                        <b
-                            style={{
-                                color: "#159447",
-                                fontSize: "17px"
-                            }}
-                        >
-                            {Number(
-                                totalGeneration || 0
-                            ).toFixed(2)} kWh
-                        </b>
-
-                    </td>
-
-                </>
-
-            ) : (
-
-                <>
-
-                    <td
-                        colSpan="2"
-                        style={{
-                            textAlign: "right"
-                        }}
-                    >
-                        TOTAL GENERATION
-                    </td>
-
-                    <td>
-
-                        <b
-                            style={{
-                                color: "#159447",
-                                fontSize: "17px"
-                            }}
-                        >
-                            {Number(
-                                totalGeneration || 0
-                            ).toFixed(2)} kWh
-                        </b>
-
-                    </td>
-
-                </>
-
-            )}
-
-        </tr>
+            <td>
+                <b style={{ color: "#159447" }}>
+                    {Number(totalGeneration || 0).toFixed(2)} kWh
+                </b>
+            </td>
+        </>
+    )}
+</tr>
 
     </tbody>
 
