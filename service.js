@@ -3669,13 +3669,14 @@ ORDER BY created_at ASC
                 `,
                 [date]
             );
+
 const weatherData =
-    rows.map(row => ({
+    (weatherResult.rows || []).map(row => ({
         time: row.time,
 
         ghi:
-            row.horizontal_irradiance != null
-                ? Number(row.horizontal_irradiance)
+            row.irradiance != null
+                ? Number(row.irradiance)
                 : null,
 
         gii:
@@ -3689,8 +3690,8 @@ const weatherData =
                 : null,
 
         horizontalCumulative:
-            row.horizontal_cumulative != null
-                ? Number(row.horizontal_cumulative)
+            row.cumulative_irradiance != null
+                ? Number(row.cumulative_irradiance)
                 : null,
 
         inclinedCumulative:
@@ -3700,9 +3701,6 @@ const weatherData =
 
         isPgtStart: row.is_pgt_start === true
     }));
-
-
-      
 
 
         // =================================================
@@ -4338,161 +4336,141 @@ for (let i = 0; i < report.length; i++) {
             );
 
 // =====================================================
-// 10. PGT START
-// USE EXACT WATCHER TIME
+// NUPPL PGT START
+// WATCHER PRIORITY, OTHERWISE FIRST GHI >= 750
 // =====================================================
 
-// Fallback: first regular report row with GHI >= 750
-const firstThresholdIndex =
-    report.findIndex(row =>
-        row.ghi !== null &&
-        row.ghi !== undefined &&
-        Number(row.ghi) >= 750
-    );
+const firstThresholdIndex = report.findIndex(row =>
+    row.ghi !== null &&
+    row.ghi !== undefined &&
+    Number.isFinite(Number(row.ghi)) &&
+    Number(row.ghi) >= 750 &&
+    row.inverterEnergy !== null &&
+    row.inverterEnergy !== undefined &&
+    Number.isFinite(Number(row.inverterEnergy))
+);
 
-// First regular inverter row at or after watcher time
-const pgtStartIndex =
-    watcherStartRow
-        ? report.findIndex(
-            row => row.time >= watcherStartRow.time
-        )
-        : firstThresholdIndex;
-
-// Exact PGT start row
-const pgtStartRow =
-    watcherStartRow ||
+const pgtStartRow = watcherStartRow ||
     (
-        pgtStartIndex >= 0
-            ? report[pgtStartIndex]
+        firstThresholdIndex >= 0
+            ? report[firstThresholdIndex]
             : null
     );
+
+const pgtStartIndex = pgtStartRow
+    ? report.findIndex(row =>
+        row.time === pgtStartRow.time &&
+        (
+            pgtStartRow.isPgtStart === true
+                ? row.isPgtStart === true
+                : !row.isPgtStart
+        )
+    )
+    : -1;
+
+
 // =====================================================
-// 11. PGT END
-// PGT DURATION = 3 HOURS
-// Find closest valid inverter row within 15 minutes
+// NUPPL PGT END
+// START + 3 HOURS
+// NEAREST VALID INVERTER ROW WITHIN 15 MINUTES
 // =====================================================
 
 let pgtEndIndex = -1;
 
-if (
-    pgtStartIndex >= 0 &&
-    pgtStartRow
-) {
+if (pgtStartIndex >= 0 && pgtStartRow) {
+
+    const startTime =
+        String(pgtStartRow.time).substring(0, 5);
 
     const [startHour, startMinute] =
-        String(pgtStartRow.time)
-            .substring(0, 5)
-            .split(":")
-            .map(Number);
+        startTime.split(":").map(Number);
 
-    const pgtStartMinutes =
+    const startMinutes =
         startHour * 60 + startMinute;
 
-    const pgtEndTargetMinutes =
-        pgtStartMinutes + 180;
+    const targetMinutes =
+        startMinutes + 180;
 
     let closestDifference = Infinity;
 
-    for (
-        let i = pgtStartIndex;
-        i < report.length;
-        i++
-    ) {
+    report.forEach((row, index) => {
 
-        const row = report[i];
-
-        // Skip watcher rows
-        if (row.isPgtStart === true) {
-            continue;
-        }
-
-        // Valid inverter energy required
         if (
+            index <= pgtStartIndex ||
+            row.isPgtStart === true ||
             row.inverterEnergy === null ||
             row.inverterEnergy === undefined ||
             !Number.isFinite(Number(row.inverterEnergy))
         ) {
-            continue;
+            return;
         }
 
+        const rowTime =
+            String(row.time || "").substring(0, 5);
+
         const [hour, minute] =
-            String(row.time)
-                .substring(0, 5)
-                .split(":")
-                .map(Number);
+            rowTime.split(":").map(Number);
 
         if (
             !Number.isFinite(hour) ||
             !Number.isFinite(minute)
         ) {
-            continue;
+            return;
         }
 
         const rowMinutes =
             hour * 60 + minute;
 
         const difference =
-            Math.abs(
-                pgtEndTargetMinutes - rowMinutes
-            );
+            Math.abs(rowMinutes - targetMinutes);
 
-        if (difference < closestDifference) {
-
+        if (
+            rowMinutes >= startMinutes &&
+            difference <= 15 &&
+            difference < closestDifference
+        ) {
             closestDifference = difference;
-            pgtEndIndex = i;
-
+            pgtEndIndex = index;
         }
-    }
-
-    // Maximum 15 minutes tolerance
-    if (closestDifference > 15) {
-        pgtEndIndex = -1;
-    }
+    });
 }
 
-// FINAL PGT END ROW
 const pgtEndRow =
     pgtEndIndex >= 0
         ? report[pgtEndIndex]
         : null;
-        // =================================================
-// 12. LIMIT REPORT CALCULATION TO PGT RANGE
-// =================================================
 
-let pgtReport = report;
+
+// =====================================================
+// NUPPL PGT REPORT RANGE
+// =====================================================
+
+let pgtReport = [];
 
 if (
     pgtStartIndex >= 0 &&
     pgtEndIndex >= pgtStartIndex
 ) {
-
     pgtReport = report.slice(
         pgtStartIndex,
         pgtEndIndex + 1
     );
-
 }
-// =================================================
-// 13. TOTAL GII IRRADIATION
-// PGT STOP CUMULATIVE - PGT START CUMULATIVE
-// =================================================
 
-const startGiiCumulative =
-    Number(pgtStartRow?.inclinedCumulative);
 
-const stopGiiCumulative =
-    Number(pgtEndRow?.inclinedCumulative);
+// =====================================================
+// NUPPL TOTAL POA / GII
+// SUM OF INTERVAL VALUES
+// =====================================================
 
 const totalPoaIrradiation =
-    Number.isFinite(startGiiCumulative) &&
-    Number.isFinite(stopGiiCumulative)
-        ? Number(
-            (
-                stopGiiCumulative -
-                startGiiCumulative
-            ).toFixed(2)
-        )
-        : 0;
+    Number(
+        pgtReport.reduce(
+            (sum, row) =>
+                sum + Number(row.giiIrradiationInterval || 0),
+            0
+        ).toFixed(2)
+    );
 
         // =================================================
         // 14. INITIAL INVERTER ENERGY
@@ -7574,59 +7552,78 @@ for (let i = 0; i < report.length; i++) {
             );
 
 // =====================================================
-// 10. PGT START
-// FIRST GHI > 750
+// BTPS PGT START
+// WATCHER PRIORITY, OTHERWISE FIRST GHI >= 750
 // =====================================================
 
-// =====================================================
-// 9. PGT START - EXACT WATCHER EVENT
-// =====================================================
+// First GHI >= 750 row
+const firstThresholdIndex = report.findIndex(row =>
+    row.ghi !== null &&
+    row.ghi !== undefined &&
+    Number.isFinite(Number(row.ghi)) &&
+    Number(row.ghi) >= 750 &&
+    row.inverterEnergy !== null &&
+    row.inverterEnergy !== undefined
+);
 
-const pgtStartRow = watcherStartRow;
+// Watcher event takes priority.
+// If watcher is unavailable, use first GHI >= 750 row.
+const pgtStartRow = watcherStartRow ||
+    (
+        firstThresholdIndex >= 0
+            ? report[firstThresholdIndex]
+            : null
+    );
 
+// Find exact start index in report
 const pgtStartIndex = pgtStartRow
     ? report.findIndex(row =>
-        row.isPgtStart === true &&
-        row.time === pgtStartRow.time
+        row.time === pgtStartRow.time &&
+        (
+            pgtStartRow.isPgtStart === true
+                ? row.isPgtStart === true
+                : !row.isPgtStart
+        )
     )
     : -1;
 
 
 // =====================================================
-// 10. PGT END - 3 HOURS FROM EXACT WATCHER START
+// BTPS PGT END
+// EXACT START + 3 HOURS
+// NEAREST VALID INVERTER ROW WITHIN 15 MINUTES
 // =====================================================
 
 let pgtEndRow = null;
 let pgtEndIndex = -1;
 
-if (pgtStartRow) {
+if (pgtStartIndex >= 0 && pgtStartRow) {
 
-    const [startHour, startMinute] =
-        pgtStartRow.time.split(":").map(Number);
+    const startTime = String(pgtStartRow.time).substring(0, 5);
+    const [startHour, startMinute] = startTime.split(":").map(Number);
 
-    const startMinutes =
-        startHour * 60 + startMinute;
-
-    const targetMinutes =
-        startMinutes + 180;
+    const startMinutes = startHour * 60 + startMinute;
+    const targetMinutes = startMinutes + 180;
 
     let closestDifference = Infinity;
 
     report.forEach((row, index) => {
 
+        // Only rows after the PGT start
+        if (index <= pgtStartIndex || row.isPgtStart === true) {
+            return;
+        }
+
         if (
-            row.isPgtStart === true ||
             row.inverterEnergy === null ||
-            row.inverterEnergy === undefined
+            row.inverterEnergy === undefined ||
+            !Number.isFinite(Number(row.inverterEnergy))
         ) {
             return;
         }
 
-        const rowTime =
-            String(row.time || "").substring(0, 5);
-
-        const [hour, minute] =
-            rowTime.split(":").map(Number);
+        const rowTime = String(row.time || "").substring(0, 5);
+        const [hour, minute] = rowTime.split(":").map(Number);
 
         if (
             !Number.isFinite(hour) ||
@@ -7635,11 +7632,9 @@ if (pgtStartRow) {
             return;
         }
 
-        const rowMinutes =
-            hour * 60 + minute;
+        const rowMinutes = hour * 60 + minute;
 
-        const difference =
-            Math.abs(rowMinutes - targetMinutes);
+        const difference = Math.abs(rowMinutes - targetMinutes);
 
         if (
             rowMinutes >= startMinutes &&
@@ -7673,28 +7668,25 @@ if (
 
 }
 
-
 // =====================================================
-// 13. TOTAL GII IRRADIATION
-// PGT STOP CUMULATIVE - PGT START CUMULATIVE
+// 13. TOTAL POA IRRADIATION
+// OLD EXCEL METHOD
+// SUM OF 15-MINUTE GII INTERVALS
 // =====================================================
-
-const startGiiCumulative =
-    Number(pgtStartRow?.inclinedCumulative);
-
-const stopGiiCumulative =
-    Number(pgtEndRow?.inclinedCumulative);
 
 const totalPoaIrradiation =
-    Number.isFinite(startGiiCumulative) &&
-    Number.isFinite(stopGiiCumulative)
-        ? Number(
-            (
-                stopGiiCumulative -
-                startGiiCumulative
-            ).toFixed(2)
-        )
-        : 0;
+    Number(
+        pgtReport
+            .reduce(
+                (sum, row) =>
+                    sum +
+                    Number(
+                        row.giiIrradiationInterval || 0
+                    ),
+                0
+            )
+            .toFixed(2)
+    );
         // =================================================
         // 14. INITIAL INVERTER ENERGY
         // =================================================
@@ -9320,85 +9312,111 @@ if (report.length > 0) {
             );
 
 
-    // =================================================
-// 14. PGT START
-// EXACT WATCHER TIME
-// =================================================
+// =====================================================
+// NTPL PGT START
+// WATCHER PRIORITY, OTHERWISE FIRST GHI >= 750
+// =====================================================
 
-const pgtStartRow = watcherStartRow;
+const firstThresholdIndex = report.findIndex(row =>
+    row.ghi !== null &&
+    row.ghi !== undefined &&
+    Number.isFinite(Number(row.ghi)) &&
+    Number(row.ghi) >= 750 &&
+    row.inverterEnergy !== null &&
+    row.inverterEnergy !== undefined &&
+    Number.isFinite(Number(row.inverterEnergy))
+);
 
-let pgtStartIndex = -1;
-// =================================================
-// 15. PGT END
-// EXACT WATCHER START + 3 HOURS
+const pgtStartRow = watcherStartRow ||
+    (
+        firstThresholdIndex >= 0
+            ? report[firstThresholdIndex]
+            : null
+    );
+
+const pgtStartIndex = pgtStartRow
+    ? report.findIndex(row =>
+        row.time === pgtStartRow.time &&
+        (
+            pgtStartRow.isPgtStart === true
+                ? row.isPgtStart === true
+                : !row.isPgtStart
+        )
+    )
+    : -1;
+
+
+// =====================================================
+// NTPL PGT END
+// START + 3 HOURS
 // NEAREST VALID INVERTER ROW WITHIN 15 MINUTES
-// =================================================
+// =====================================================
 
 let pgtEndIndex = -1;
 
-if (pgtStartRow) {
+if (pgtStartIndex >= 0 && pgtStartRow) {
 
-    pgtStartIndex = report.findIndex(row =>
-        row.isPgtStart === true &&
-        row.time === pgtStartRow.time
-    );
+    const startTime =
+        String(pgtStartRow.time).substring(0, 5);
 
-    if (pgtStartIndex >= 0) {
+    const [startHour, startMinute] =
+        startTime.split(":").map(Number);
 
-        const startTime =
-            String(pgtStartRow.time).substring(0, 5);
+    const startMinutes =
+        startHour * 60 + startMinute;
 
-        const startParts = startTime.split(":");
+    const targetMinutes =
+        startMinutes + 180;
 
-        const startMinutes =
-            Number(startParts[0]) * 60 +
-            Number(startParts[1]);
+    let closestDifference = Infinity;
 
-        const targetEndMinutes =
-            startMinutes + 180;
+    report.forEach((row, index) => {
 
-        let minDifference = Infinity;
+        if (
+            index <= pgtStartIndex ||
+            row.isPgtStart === true ||
+            row.inverterEnergy === null ||
+            row.inverterEnergy === undefined ||
+            !Number.isFinite(Number(row.inverterEnergy))
+        ) {
+            return;
+        }
 
-        report.forEach((row, index) => {
+        const rowTime =
+            String(row.time || "").substring(0, 5);
 
-            if (
-                index <= pgtStartIndex ||
-                row.isPgtStart === true ||
-                row.inverterEnergy === null ||
-                row.inverterEnergy === undefined
-            ) {
-                return;
-            }
+        const [hour, minute] =
+            rowTime.split(":").map(Number);
 
-            const rowTime =
-                String(row.time).substring(0, 5);
+        if (
+            !Number.isFinite(hour) ||
+            !Number.isFinite(minute)
+        ) {
+            return;
+        }
 
-            const parts = rowTime.split(":");
+        const rowMinutes =
+            hour * 60 + minute;
 
-            const rowMinutes =
-                Number(parts[0]) * 60 +
-                Number(parts[1]);
+        const difference =
+            Math.abs(rowMinutes - targetMinutes);
 
-            const difference =
-                Math.abs(rowMinutes - targetEndMinutes);
-
-            if (
-                difference <= 15 &&
-                difference < minDifference
-            ) {
-                minDifference = difference;
-                pgtEndIndex = index;
-            }
-
-        });
-
-    }
+        if (
+            rowMinutes >= startMinutes &&
+            difference <= 15 &&
+            difference < closestDifference
+        ) {
+            closestDifference = difference;
+            pgtEndIndex = index;
+        }
+    });
 }
 
 const pgtEndRow =
     pgtEndIndex >= 0
         ? report[pgtEndIndex]
         : null;
+
 
 
         // =================================================
