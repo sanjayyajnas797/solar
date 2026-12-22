@@ -2421,13 +2421,7 @@ is_pgt_start
                         ? Number(row.temperature)
                         : null,
 
-                inclinedCumulative:
-                    row.inclined_cumulative !== null &&
-                    row.inclined_cumulative !== undefined
-                        ? Number(row.inclined_cumulative)
-                        : null,
-
-                        horizontalCumulative:
+             horizontalCumulative:
     row.horizontal_cumulative !== null &&
     row.horizontal_cumulative !== undefined
         ? Number(row.horizontal_cumulative)
@@ -2519,9 +2513,12 @@ inclinedCumulative:
                     date,
                     time: targetTime,
 
-                    ghi: nearestWeather.ghi,
-                    gii: nearestWeather.gii,
-                    moduleTemp: nearestWeather.moduleTemp,
+                  ghi: nearestWeather.ghi,
+gii: nearestWeather.gii,
+moduleTemp: nearestWeather.moduleTemp,
+
+horizontalCumulative: nearestWeather.horizontalCumulative,
+inclinedCumulative: nearestWeather.inclinedCumulative,
 
                     inverterEnergy: inverterRow.inverterEnergy,
                     inverterEnergyInterval,
@@ -2543,6 +2540,8 @@ inclinedCumulative:
                     ghi: null,
                     gii: null,
                     moduleTemp: null,
+                    horizontalCumulative: null,
+inclinedCumulative: null,
 
                     inverterEnergy: inverterRow.inverterEnergy,
                     inverterEnergyInterval,
@@ -2616,6 +2615,8 @@ inclinedCumulative:
                     ghi: row.ghi,
                     gii: row.gii,
                     moduleTemp: row.moduleTemp,
+                    horizontalCumulative: row.horizontalCumulative,
+inclinedCumulative: row.inclinedCumulative,
 
                     inverterEnergy: usableInverter
                         ? usableInverter.inverterEnergy ?? null
@@ -4471,31 +4472,27 @@ if (
     );
 
 }
+// =================================================
+// 13. TOTAL GII IRRADIATION
+// PGT STOP CUMULATIVE - PGT START CUMULATIVE
+// =================================================
 
-        // =================================================
-        // 13. TOTAL GII IRRADIATION
-        //
-        // SUM OF GII INTERVAL
-        // =================================================
+const startGiiCumulative =
+    Number(pgtStartRow?.inclinedCumulative);
 
-        const totalPoaIrradiation =
-            Number(
-                pgtReport
-                    .reduce(
-                        (
-                            sum,
-                            row
-                        ) =>
-                            sum +
-                            Number(
-                                row.giiIrradiationInterval ||
-                                0
-                            ),
-                        0
-                    )
-                    .toFixed(2)
-            );
+const stopGiiCumulative =
+    Number(pgtEndRow?.inclinedCumulative);
 
+const totalPoaIrradiation =
+    Number.isFinite(startGiiCumulative) &&
+    Number.isFinite(stopGiiCumulative)
+        ? Number(
+            (
+                stopGiiCumulative -
+                startGiiCumulative
+            ).toFixed(2)
+        )
+        : 0;
 
         // =================================================
         // 14. INITIAL INVERTER ENERGY
@@ -6936,13 +6933,13 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                             )
                             : null,
 
-                    cumulative:
-                        row.cumulative_irradiance !== null &&
-                        row.cumulative_irradiance !== undefined
-                            ? Number(
-                                row.cumulative_irradiance
-                            )
-                            : null,
+                  horizontalCumulative:
+    row.cumulative_irradiance !== null &&
+    row.cumulative_irradiance !== undefined
+        ? Number(
+            row.cumulative_irradiance
+        )
+        : null,
 
                     inclinedCumulative:
                         row.inclined_cumulative !== null &&
@@ -7086,6 +7083,9 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                     moduleTemp:
                         nearestWeather.moduleTemp,
 
+                        horizontalCumulative: nearestWeather.horizontalCumulative,
+inclinedCumulative: nearestWeather.inclinedCumulative,
+
                     inverterEnergy:
                         inverterRow.inverterEnergy,
 
@@ -7124,6 +7124,9 @@ const combinedInverterData = Object.keys(combinedTimeMap)
                     gii: null,
 
                     moduleTemp: null,
+
+                    horizontalCumulative: null,
+inclinedCumulative: null,
 
                     inverterEnergy:
                         inverterRow.inverterEnergy,
@@ -7225,6 +7228,9 @@ const watcherRows = weatherData
             ghi: row.ghi,
             gii: row.gii,
             moduleTemp: row.moduleTemp,
+
+            horizontalCumulative: row.horizontalCumulative,
+inclinedCumulative: row.inclinedCumulative,
 
             inverterEnergy: usableInverter
                 ? usableInverter.inverterEnergy ?? null
@@ -7670,31 +7676,25 @@ if (
 
 // =====================================================
 // 13. TOTAL GII IRRADIATION
-// Sum intervals only inside the 3-hour period
+// PGT STOP CUMULATIVE - PGT START CUMULATIVE
 // =====================================================
 
-const pgtIrradiationRows =
-    pgtEndIndex > pgtStartIndex
-        ? report.slice(
-            pgtStartIndex,
-            pgtEndIndex
-        )
-        : [];
+const startGiiCumulative =
+    Number(pgtStartRow?.inclinedCumulative);
+
+const stopGiiCumulative =
+    Number(pgtEndRow?.inclinedCumulative);
 
 const totalPoaIrradiation =
-    Number(
-        pgtIrradiationRows
-            .reduce(
-                (sum, row) =>
-                    sum +
-                    Number(
-                        row.giiIrradiationInterval || 0
-                    ),
-                0
-            )
-            .toFixed(2)
-    );
-
+    Number.isFinite(startGiiCumulative) &&
+    Number.isFinite(stopGiiCumulative)
+        ? Number(
+            (
+                stopGiiCumulative -
+                startGiiCumulative
+            ).toFixed(2)
+        )
+        : 0;
         // =================================================
         // 14. INITIAL INVERTER ENERGY
         // =================================================

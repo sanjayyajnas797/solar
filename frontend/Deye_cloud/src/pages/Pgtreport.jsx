@@ -601,10 +601,40 @@ const totalPoaGii = pgtCalculationRows.reduce(
 // SAME AS EXCEL K COLUMN SUM BETWEEN START AND END
 // EXCLUDE WATCHER ROW
 // =========================================================
+// =========================================================
+// PGT PREVIEW REFERENCE YIELD
+// NLCIL & BTPS: STOP CUMULATIVE - START CUMULATIVE
+// OTHER CAMPUSES: EXISTING INTERVAL SUM
+// =========================================================
 
-const previewPgtGiiTotal =
-    pgtStartIndex >= 0 && pgtEndIndex >= pgtStartIndex
-        ? reportData
+let previewPgtGiiTotal = 0;
+
+if (
+    (selectedCampus === "NLCIL" || selectedCampus === "BTPS") &&
+    pgtStartIndex >= 0 &&
+    pgtEndIndex > pgtStartIndex
+) {
+    const startGiiCumulative =
+        Number(reportData[pgtStartIndex]?.inclinedCumulative);
+
+    const stopGiiCumulative =
+        Number(reportData[pgtEndIndex]?.inclinedCumulative);
+
+    if (
+        Number.isFinite(startGiiCumulative) &&
+        Number.isFinite(stopGiiCumulative)
+    ) {
+        previewPgtGiiTotal =
+            stopGiiCumulative - startGiiCumulative;
+    }
+
+} else if (
+    pgtStartIndex >= 0 &&
+    pgtEndIndex >= pgtStartIndex
+) {
+
+    previewPgtGiiTotal =
+        reportData
             .slice(pgtStartIndex, pgtEndIndex + 1)
             .reduce((sum, row) => {
 
@@ -625,14 +655,13 @@ const previewPgtGiiTotal =
                         : 0
                 );
 
-            }, 0)
-        : 0;
+            }, 0);
+}
 
 const previewReferenceYield =
     previewPgtGiiTotal > 0
         ? previewPgtGiiTotal / 1000
         : null;
-
 
 // =========================================================
 // FINAL YIELD
@@ -1668,23 +1697,12 @@ current.getCell(9).numFmt = "0.00";
 // MANAGER EXCEL FORMULA
 // ((CURRENT GHI + NEXT GHI) / 2) * 0.25
 // -----------------------------------------------------
-if (
-    index < excelReportData.length - 1 &&
-    row.ghiIrradiationInterval !== null &&
-    row.ghiIrradiationInterval !== undefined
-) {
-
-   current.getCell(10).value = {
-        formula:
-            `((D${excelRow}+D${excelRow + 1})/2)*0.25`,
-        result:
-            Number(row.ghiIrradiationInterval)
-    };
-
+if (selectedCampus === "NLCIL" || selectedCampus === "BTPS") {
+    current.getCell(10).value =
+        row.horizontalCumulative ?? "-";
 } else {
-
-    current.getCell(10).value = "-";
-
+    current.getCell(10).value =
+        row.ghiIrradiationInterval ?? "-";
 }
 
 // -----------------------------------------------------
@@ -1693,24 +1711,16 @@ if (
 // ((CURRENT GII + NEXT GII) / 2) * 0.25
 // -----------------------------------------------------
 
-if (
-    index < reportData.length - 1 &&
-    row.giiIrradiationInterval !== null &&
-    row.giiIrradiationInterval !== undefined
-) {
-
-    current.getCell(11).value = {
-        formula:
-            `((E${excelRow}+E${excelRow + 1})/2)*0.25`,
-        result:
-            Number(row.giiIrradiationInterval)
-    };
-
+if (selectedCampus === "NLCIL" || selectedCampus === "BTPS") {
+    current.getCell(11).value =
+        row.inclinedCumulative ?? "-";
 } else {
-
-    current.getCell(11).value = "-";
-
+    current.getCell(11).value =
+        row.giiIrradiationInterval ?? "-";
 }
+// CUMULATIVE DISPLAY - SAME AS PREVIEW
+current.getCell(10).numFmt = "0.00";
+current.getCell(11).numFmt = "0.00";
 // -----------------------------------------------------
 // REMARKS
 // -----------------------------------------------------
@@ -1952,14 +1962,36 @@ worksheet.getCell(totalRow, 10).value = {
 };
 
 // TOTAL POA GII - K COLUMN
-worksheet.getCell(totalRow, 11).value = {
-    formula:
-        pgtStartExcelRow !== null &&
-        pgtEndExcelRow !== null
-            ? `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})`
-            : "0",
-    result: Number(totalPoaGii)
-};
+if (
+    (selectedCampus === "NLCIL" || selectedCampus === "BTPS") &&
+    pgtStartIndex >= 0 &&
+    pgtEndIndex > pgtStartIndex
+) {
+    const startGiiCumulative = Number(
+        excelReportData[pgtStartIndex]?.inclinedCumulative
+    );
+
+    const stopGiiCumulative = Number(
+        excelReportData[pgtEndIndex]?.inclinedCumulative
+    );
+
+    const totalGiiCumulative =
+        stopGiiCumulative - startGiiCumulative;
+
+    worksheet.getCell(totalRow, 11).value = {
+        formula: `K${pgtEndExcelRow}-K${pgtStartExcelRow}`,
+        result: totalGiiCumulative
+    };
+} else {
+    worksheet.getCell(totalRow, 11).value = {
+        formula:
+            pgtStartExcelRow !== null &&
+            pgtEndExcelRow !== null
+                ? `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})`
+                : "0",
+        result: Number(totalPoaGii)
+    };
+}
 
 // REMARKS - L COLUMN
 worksheet.getCell(totalRow, 12).value = "-";
@@ -2633,11 +2665,10 @@ const installedCapacityValue =
 
 const differentialEnergyValue =
     getValidNumber(differentialEnergy) ?? 0;
-
 // -----------------------------------------------------
 // 1. REFERENCE YIELD
-// SUM OF POA GII INTERVAL / 1000
-// SAME AS EXCEL K COLUMN FORMULA
+// NLCIL & BTPS: STOP CUMULATIVE - START CUMULATIVE
+// OTHER CAMPUSES: EXISTING INTERVAL SUM
 // -----------------------------------------------------
 
 let referenceYieldValue = null;
@@ -2648,40 +2679,62 @@ if (
     pgtEndIndex >= pgtStartIndex
 ) {
 
-    referenceYieldValue =
-        excelReportData
-            .slice(pgtStartIndex, pgtEndIndex + 1)
-            .reduce((sum, row, index) => {
+    if (
+        selectedCampus === "NLCIL" ||
+        selectedCampus === "BTPS"
+    ) {
 
-                const interval =
-                    getValidNumber(
+        const startGiiCumulative = getValidNumber(
+            excelReportData[pgtStartIndex]?.inclinedCumulative
+        );
+
+        const stopGiiCumulative = getValidNumber(
+            excelReportData[pgtEndIndex]?.inclinedCumulative
+        );
+
+        if (
+            startGiiCumulative !== null &&
+            stopGiiCumulative !== null
+        ) {
+            referenceYieldValue =
+                (stopGiiCumulative - startGiiCumulative) / 1000;
+
+            worksheet.getCell(referenceYieldRow, 10).value = {
+                formula:
+                    `(K${pgtEndExcelRow}-K${pgtStartExcelRow})/1000`,
+                result: referenceYieldValue
+            };
+        }
+
+    } else {
+
+        referenceYieldValue =
+            excelReportData
+                .slice(pgtStartIndex, pgtEndIndex + 1)
+                .reduce((sum, row) => {
+
+                    const interval = getValidNumber(
                         row.giiIrradiationInterval
                     );
 
-                return sum + (interval ?? 0);
+                    return sum + (interval ?? 0);
 
-            }, 0) / 1000;
+                }, 0) / 1000;
 
-    const referenceYieldCell =
-        worksheet.getCell(referenceYieldRow, 10);
+        worksheet.getCell(referenceYieldRow, 10).value = {
+            formula:
+                `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})/1000`,
+            result: referenceYieldValue
+        };
+    }
 
-    referenceYieldCell.value = {
-        formula:
-            `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})/1000`,
-        result: referenceYieldValue
-    };
-
-    referenceYieldCell.numFmt = "0.00";
+    worksheet.getCell(referenceYieldRow, 10).numFmt = "0.00";
 
 } else {
 
-    worksheet.getCell(
-        referenceYieldRow,
-        10
-    ).value = null;
+    worksheet.getCell(referenceYieldRow, 10).value = null;
 
 }
-
 // -----------------------------------------------------
 // 2. INITIAL INVERTER ENERGY
 // -----------------------------------------------------
@@ -3659,27 +3712,38 @@ link.download =
 </td>
 
 
-{/* POA GHI */}
-
+{/* HORIZONTAL CUMULATIVE */}
 <td className="pgt-blue-cell">
-    {row.ghiIrradiationInterval !== null &&
-     row.ghiIrradiationInterval !== undefined
-        ? row.ghiIrradiationInterval
-        : "-"
+    {selectedCampus === "NLCIL" || selectedCampus === "BTPS"
+        ? (
+            row.horizontalCumulative != null
+                ? Number(row.horizontalCumulative).toFixed(2)
+                : "-"
+        )
+        : (
+            row.ghiIrradiationInterval != null
+                ? Number(row.ghiIrradiationInterval).toFixed(2)
+                : "-"
+        )
     }
 </td>
 
 
-{/* POA GII */}
-
+{/* INCLINED CUMULATIVE */}
 <td className="pgt-blue-cell">
-    {row.giiIrradiationInterval !== null &&
-     row.giiIrradiationInterval !== undefined
-        ? row.giiIrradiationInterval
-        : "-"
+    {selectedCampus === "NLCIL" || selectedCampus === "BTPS"
+        ? (
+            row.inclinedCumulative != null
+                ? Number(row.inclinedCumulative).toFixed(2)
+                : "-"
+        )
+        : (
+            row.giiIrradiationInterval != null
+                ? Number(row.giiIrradiationInterval).toFixed(2)
+                : "-"
+        )
     }
 </td>
-
 
 {/* REMARKS */}
 
@@ -3706,11 +3770,20 @@ link.download =
         {totalPoaGhi.toFixed(2)}
     </td>
 
-    {/* POA GII TOTAL */}
-    <td>
-        {totalPoaGii.toFixed(2)}
-    </td>
-
+   {/* POA GII TOTAL */}
+<td>
+    {(selectedCampus === "NLCIL" || selectedCampus === "BTPS")
+        ? (
+            pgtStartIndex >= 0 && pgtEndIndex > pgtStartIndex
+                ? (
+                    Number(reportData[pgtEndIndex]?.inclinedCumulative) -
+                    Number(reportData[pgtStartIndex]?.inclinedCumulative)
+                  ).toFixed(2)
+                : "-"
+          )
+        : totalPoaGii.toFixed(2)
+    }
+</td>
     {/* REMARKS */}
     <td>
         -

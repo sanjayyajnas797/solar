@@ -673,9 +673,7 @@ async function loadCumulativeFromDatabase() {
 
         } else {
 
-            console.log(
-                "ℹ️ LIBRARY GII: No today's DB record. Starting fresh."
-            );
+          
 
         }
 
@@ -1738,13 +1736,7 @@ if (topic === "test/rx") {
     const subDeviceId =
         data.payload?.[0]?.subDeviceId;
 
-        console.log("📥 TEST/RX DATA:", {
-    subDeviceId,
-    Param_1: status.Param_1,
-    Param_2: status.Param_2,
-    Param_3: status.Param_3,
-    mqttTimestamp
-});
+      
 
     // -----------------------------------------
     // HORIZONTAL SENSOR
@@ -1937,77 +1929,64 @@ if (topic === "nuppl/rx") {
 
 if (topic === "ntpl/rx") {
 
-    const oldNtpl =
-        latestWeather.NTPL || {};
+    const oldNtpl = latestWeather.NTPL || {};
 
-    // =========================================
-    // MERGE ALL NTPL PARAMETERS
-    // =========================================
+    // Actual message received time
+    const ntplReceivedAt = new Date();
 
     latestWeather.NTPL = {
-
         ...oldNtpl,
 
-        // Horizontal Irradiance
         irradiance:
             status.Param_1 !== undefined
                 ? Number(status.Param_1)
                 : oldNtpl.irradiance || 0,
 
-        // Module Temperature
         temperature:
             status.Param_2 !== undefined
                 ? Number(status.Param_2) / 10
                 : oldNtpl.temperature || 0,
 
-        // Inclined Irradiance
         inclinedIrradiance:
             status.Param_3 !== undefined
                 ? Number(status.Param_3)
                 : oldNtpl.inclinedIrradiance || 0,
 
-        mqttTimestamp:
-            mqttTimestamp,
-
-        lastUpdate:
-            Date.now()
+        // Use actual MQTT receive time for NTPL storage validation
+        mqttTimestamp: ntplReceivedAt,
+        lastUpdate: Date.now()
     };
- 
-     if (status.Param_1 !== undefined) {
-    void checkPgtGhiWatcher(
-        "NTPL",
-        latestWeather.NTPL.irradiance,
-        latestWeather.NTPL.temperature,
-        latestWeather.NTPL.inclinedIrradiance,
-        mqttTimestamp
-    );
+
+    const ntpl = latestWeather.NTPL;
+
+    if (status.Param_1 !== undefined) {
+        void checkPgtGhiWatcher(
+            "NTPL",
+            ntpl.irradiance,
+            ntpl.temperature,
+            ntpl.inclinedIrradiance,
+            ntplReceivedAt
+        );
+    }
+
+    if (
+        Number.isFinite(ntpl.irradiance) &&
+        Number.isFinite(ntpl.temperature) &&
+        Number.isFinite(ntpl.inclinedIrradiance) &&
+        status.Param_3 !== undefined
+    ) {
+
+        processWeather(
+            "NTPL",
+            ntpl.irradiance,
+            ntpl.temperature,
+            ntplReceivedAt,
+            ntpl.inclinedIrradiance
+        );
+
+        
+    }
 }
-
-   // =========================================
-// NTPL WEATHER CALCULATION
-// CALCULATE ONLY WHEN PARAM_3 ARRIVES
-// SAME TRIGGER AS NUPPL AND BTPS
-// =========================================
-
-if (status.Param_3 !== undefined) {
-
-    processWeather(
-        "NTPL",
-        latestWeather.NTPL.irradiance,
-        latestWeather.NTPL.temperature,
-        latestWeather.NTPL.mqttTimestamp,
-        latestWeather.NTPL.inclinedIrradiance
-    );
-
-}
-
-
-  
-
-}
-
-
-
      // =================================================
 // GII
 // =================================================
