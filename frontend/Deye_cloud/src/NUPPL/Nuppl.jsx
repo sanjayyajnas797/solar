@@ -98,16 +98,32 @@ const [currentMap,setCurrentMap] = useState(()=>{
 });
 
 
-/* ========================= */
-/* FETCH DATA */
-/* ========================= */
+const fetchBuildings = async () => {
+    try {
+        const token = localStorage.getItem("token");
 
-const fetchBuildings = async()=>{
+        if (!token) {
+            console.error("Authentication token missing");
+            return;
+        }
 
-try{
+        const res = await fetch(`${API_BASE}/sub-buildings`, {
+            method: "GET",
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json"
+            }
+        });
 
-const res = await fetch(`${API_BASE}/sub-buildings`);
-const data = await res.json();
+        const data = await res.json();
+
+        if (!res.ok) {
+            throw new Error(data.message || `API Error: ${res.status}`);
+        }
+
+        if (!Array.isArray(data)) {
+            throw new Error("Invalid sub-buildings response");
+        }
 
 /* TYPE4 */
 const type4 =

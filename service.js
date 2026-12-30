@@ -8,7 +8,7 @@ const jwt = require("jsonwebtoken");
 const http = require('http');
 const https = require("https");
 
-const { getMQTTWeather } = require('./mqtt');
+const { getMQTTWeather: getWeather } = require('./mqtt');
 
 const {
     getSolarmanStationHistoryRange
@@ -38,11 +38,17 @@ const axiosInstance = axios.create({
 let YESTERDAY_CACHE = {};
 const YESTERDAY_CACHE_DURATION = 86400000; // 24 hrs
 
+// Prevent duplicate yesterday API requests
+let YESTERDAY_PROMISES = {};
+
 
 // ================= DEVICE CACHE =================
 
 let DEVICE_CACHE = {};
 const DEVICE_CACHE_DURATION = 300000; // 5 mins
+
+// Prevent duplicate device API requests
+let DEVICE_PROMISES = {};
 
 
 
@@ -67,94 +73,70 @@ let TOKEN = null;
 let TOKEN_TIME = 0;
 const TOKEN_DURATION = 3600 * 1000;
 
-
-// ================= TOKEN =================
+let TOKEN_PROMISE = null;
 
 async function getToken() {
 
     if (
         TOKEN &&
         Date.now() - TOKEN_TIME < TOKEN_DURATION
-    )
+    ) {
         return TOKEN;
+    }
 
-   
+    // Already token request running — reuse it
+    if (TOKEN_PROMISE) {
+        return TOKEN_PROMISE;
+    }
 
-    const res = await axiosInstance.post(
-        `${config.BASE_URL}/v1.0/account/token`,
-        {
-            appSecret: config.APP_SECRET,
-            email: config.EMAIL,
-            password: sha256(config.PASSWORD),
-            countryCode: "91"
-        },
-        {
-            params: { appId: config.APP_ID }
+    TOKEN_PROMISE = (async () => {
+        try {
+            const res = await axiosInstance.post(
+                `${config.BASE_URL}/v1.0/account/token`,
+                {
+                    appSecret: config.APP_SECRET,
+                    email: config.EMAIL,
+                    password: sha256(config.PASSWORD),
+                    countryCode: "91"
+                },
+                {
+                    params: {
+                        appId: config.APP_ID
+                    }
+                }
+            );
+
+            TOKEN = res.data.accessToken;
+            TOKEN_TIME = Date.now();
+
+            return TOKEN;
+
+        } finally {
+            TOKEN_PROMISE = null;
         }
-    );
+    })();
 
-    TOKEN = res.data.accessToken;
-    TOKEN_TIME = Date.now();
-
-    return TOKEN;
+    return TOKEN_PROMISE;
 }
-async function api(url, data) {
-  try {
+
+// ================= DEYE API HELPER =================
+
+async function api(endpoint, params = {}) {
     const token = await getToken();
 
     const res = await axiosInstance.post(
-      `${config.BASE_URL}${url}`,
-      data,
-      {
-        headers: {
-          Authorization: `Bearer ${token}`
+        `${config.BASE_URL}${endpoint}`,
+        params,
+        {
+            headers: {
+                Authorization: `Bearer ${token}`,
+                "Content-Type": "application/json"
+            }
         }
-      }
     );
 
-    // 🔥 SAFETY CHECK
-    if (typeof res.data === "string") {
-      throw new Error("Invalid API response");
-    }
-
     return res.data;
-
-  } catch (err) {
-
-    if (
-      err.response &&
-      err.response.data &&
-      err.response.data.code === 2101017
-    ) {
-     
-
-      TOKEN = null;
-
-      const newToken = await getToken();
-
-      const res = await axiosInstance.post(
-        `${config.BASE_URL}${url}`,
-        data,
-        {
-          headers: {
-            Authorization: `Bearer ${newToken}`
-          }
-        }
-      );
-
-      return res.data;
-    }
-
-    console.log("API ERROR:", err.message);
-    throw err;
-  }
 }
-   
-async function getWeather(campus){
-  return getMQTTWeather(campus);
-}
-
-
 // ================= GET STATIONS =================
 
 async function getStations() {
@@ -175,37 +157,60 @@ async function getStations() {
 
   }
 }
-
 // ================= GET DEVICES =================
 
 async function getDevices(stationId) {
 
+    const key = String(stationId);
+
+    // 1. CHECK CACHE
     if (
-        DEVICE_CACHE[stationId] &&
-        Date.now() - DEVICE_CACHE[stationId].time < DEVICE_CACHE_DURATION
+        DEVICE_CACHE[key] &&
+        Date.now() - DEVICE_CACHE[key].time < DEVICE_CACHE_DURATION
     ) {
-        return DEVICE_CACHE[stationId].data;
+        return DEVICE_CACHE[key].data;
     }
 
-    const data = await api(
-        "/v1.0/station/device",
-        {
-            page: 1,
-            size: 100,
-            stationIds: [Number(stationId)]
+    // 2. CHECK ALREADY RUNNING REQUEST
+    if (DEVICE_PROMISES[key]) {
+        return DEVICE_PROMISES[key];
+    }
+
+    // 3. CREATE ONE API REQUEST
+    DEVICE_PROMISES[key] = (async () => {
+
+        try {
+
+            const data = await api(
+                "/v1.0/station/device",
+                {
+                    page: 1,
+                    size: 100,
+                    stationIds: [Number(stationId)]
+                }
+            );
+
+            const devices = data.deviceListItems || [];
+
+            // 4. UPDATE CACHE
+            DEVICE_CACHE[key] = {
+                data: devices,
+                time: Date.now()
+            };
+
+            return devices;
+
+        } finally {
+
+            // 5. RELEASE REQUEST LOCK
+            delete DEVICE_PROMISES[key];
+
         }
-    );
 
-    const devices = data.deviceListItems || [];
+    })();
 
-    DEVICE_CACHE[stationId] = {
-        data: devices,
-        time: Date.now()
-    };
-
-    return devices;
+    return DEVICE_PROMISES[key];
 }
-
 
 // ================= GET LATEST =================
 
@@ -248,13 +253,12 @@ function getISTDate(daysOffset = 0) {
 }
 
 
-
 async function getYesterday(stationId) {
 
     const date = getISTDate(-1);
-
     const cached = YESTERDAY_CACHE[stationId];
 
+    // 1. CHECK CACHE
     if (
         cached &&
         cached.date === date &&
@@ -263,76 +267,111 @@ async function getYesterday(stationId) {
         return cached.value;
     }
 
-    try {
+    // 2. UNIQUE REQUEST KEY
+    const promiseKey = `${stationId}_${date}`;
 
-        const devices = await getDevices(stationId);
+    // 3. REUSE RUNNING REQUEST
+    if (YESTERDAY_PROMISES[promiseKey]) {
+        return YESTERDAY_PROMISES[promiseKey];
+    }
 
-        const inverters = devices.filter(d =>
-            d.deviceType === "INVERTER" ||
-            d.deviceType === "INV" ||
-            d.deviceType === 1
-        );
+    // 4. CREATE ONE REQUEST
+    YESTERDAY_PROMISES[promiseKey] = (async () => {
 
-        if (!inverters.length) return 0;
+        try {
 
-        const results = await Promise.all(
-            inverters.map(inv =>
-                api("/v1.0/device/history", {
-                    deviceSn: String(inv.deviceSn),
-                    startAt: date,
-                    endAt: date,
-                    granularity: 1,
-                    measurePoints: ["DailyActiveProduction"]
-                })
-            )
-        );
+            const devices = await getDevices(stationId);
 
-        let totalYesterday = 0;
-
-        for (const result of results) {
-
-            const dataList = (result.dataList || [])
-                .sort((a, b) => Number(a.time) - Number(b.time));
-
-            const lastReading = [...dataList].reverse().find(item =>
-                item.itemList?.some(
-                    d => d.key === "DailyActiveProduction"
-                )
+            const inverters = devices.filter(d =>
+                d.deviceType === "INVERTER" ||
+                d.deviceType === "INV" ||
+                d.deviceType === 1
             );
 
-            if (!lastReading) {
-                throw new Error("Yesterday inverter history missing");
+            if (!inverters.length) return 0;
+
+          const results = await mapWithConcurrency(
+    inverters,
+    4,
+    async (inv) =>
+        api("/v1.0/device/history", {
+            deviceSn: String(inv.deviceSn),
+            startAt: date,
+            endAt: date,
+            granularity: 1,
+            measurePoints: ["DailyActiveProduction"]
+        })
+);
+
+            let totalYesterday = 0;
+
+            for (const result of results) {
+
+              const dataList = (result.dataList || [])
+    .sort((a, b) => Number(a.time) - Number(b.time));
+
+let lastReading = null;
+
+for (let i = dataList.length - 1; i >= 0; i--) {
+    const item = dataList[i];
+
+    if (
+        item.itemList?.some(
+            d => d.key === "DailyActiveProduction"
+        )
+    ) {
+        lastReading = item;
+        break;
+    }
+}
+
+                if (!lastReading) {
+                    throw new Error("Yesterday inverter history missing");
+                }
+
+                const value = Number(
+                    lastReading.itemList.find(
+                        d => d.key === "DailyActiveProduction"
+                    ).value
+                );
+
+                if (!Number.isFinite(value)) {
+                    throw new Error("Invalid yesterday production value");
+                }
+
+                totalYesterday += value;
             }
 
-            const value = Number(
-                lastReading.itemList.find(
-                    d => d.key === "DailyActiveProduction"
-                ).value
+            totalYesterday = Number(totalYesterday.toFixed(1));
+
+            YESTERDAY_CACHE[stationId] = {
+                date,
+                value: totalYesterday,
+                time: Date.now()
+            };
+
+            return totalYesterday;
+
+        } catch (err) {
+
+            console.error(
+                "Yesterday production error:",
+                stationId,
+                err.message
             );
 
-            if (!Number.isFinite(value)) {
-                throw new Error("Invalid yesterday production value");
-            }
+            return cached?.value ?? 0;
 
-            totalYesterday += value;
+        } finally {
+
+            // 5. RELEASE REQUEST LOCK
+            delete YESTERDAY_PROMISES[promiseKey];
+
         }
 
-        totalYesterday = Number(totalYesterday.toFixed(1));
+    })();
 
-        YESTERDAY_CACHE[stationId] = {
-            date,
-            value: totalYesterday,
-            time: Date.now()
-        };
-
-        return totalYesterday;
-
-    } catch (err) {
-
-        console.error("Yesterday production error:", stationId, err.message);
-
-        return cached?.value ?? 0;
-    }
+    return YESTERDAY_PROMISES[promiseKey];
 }
 
 
@@ -384,11 +423,26 @@ if (yesterdayResult.status === "rejected") {
     let deviceStatus = "OFFLINE";
     let totalMPPTPower = 0;
 
-  // ================= FETCH ALL INVERTER LATEST DATA IN PARALLEL =================
-const latestResults = await Promise.allSettled(
-  inverters.map(inv => getLatest(inv.deviceSn))
-);
+// ================= FETCH INVERTER LATEST DATA WITH LIMITED CONCURRENCY =================
+const latestResults = await mapWithConcurrency(
+    inverters,
+    4,
+    async (inv) => {
+        try {
+            const value = await getLatest(inv.deviceSn);
 
+            return {
+                status: "fulfilled",
+                value
+            };
+        } catch (reason) {
+            return {
+                status: "rejected",
+                reason
+            };
+        }
+    }
+);
       for (let i = 0; i < inverters.length; i++) {
 
  const result = latestResults[i];
@@ -468,12 +522,18 @@ checkInverter({
 
 const todayDate = getISTDate(0);
 
-const dailyProductionItem = latest?.dataList?.find(
-    d => d.key === "DailyActiveProduction"
-);
+const latestData = new Map();
+
+for (const item of latest?.dataList || []) {
+    if (!latestData.has(item.key)) {
+        latestData.set(item.key, item.value);
+    }
+}
+
+const dailyProductionRaw = latestData.get("DailyActiveProduction");
 
 const dailyProductionValue = Number(
-    dailyProductionItem?.value
+    dailyProductionRaw
 );
 
 let collectionDateIST = null;
@@ -489,8 +549,8 @@ if (collectionTime > 0) {
 
 if (
     collectionDateIST === todayDate &&
-    dailyProductionItem?.value !== undefined &&
-    dailyProductionItem?.value !== null &&
+   dailyProductionRaw !== undefined &&
+dailyProductionRaw !== null &&
     Number.isFinite(dailyProductionValue)
 ) {
     today += dailyProductionValue;
@@ -505,9 +565,7 @@ if (
 // =====================================================
 
 total += Number(
-  latest?.dataList?.find(
-    d => d.key === "TotalActiveProduction"
-  )?.value || 0
+    latestData.get("TotalActiveProduction") || 0
 );
 
   // =====================================================
@@ -555,17 +613,12 @@ total += Number(
 
   for (let pv = 1; pv <= 8; pv++) {
 
-    const voltage = Number(
-      latest?.dataList?.find(
-        d => d.key === `DCVoltagePV${pv}`
-      )?.value || 0
-    );
-
+  const voltage = Number(
+    latestData.get(`DCVoltagePV${pv}`) || 0
+);
     const current = Number(
-      latest?.dataList?.find(
-        d => d.key === `DCCurrentPV${pv}`
-      )?.value || 0
-    );
+    latestData.get(`DCCurrentPV${pv}`) || 0
+);
 
     const power = voltage * current;
 
@@ -592,10 +645,8 @@ total += Number(
   // =====================================================
 
   const powerRaw = Number(
-    latest?.dataList?.find(
-      d => d.key === "TotalActiveACOutputPower"
-    )?.value || 0
-  );
+    latestData.get("TotalActiveACOutputPower") || 0
+);
 
   currentPower += powerRaw / 1000;
 
@@ -699,6 +750,41 @@ total += Number(
 
 }
 
+// ============================================
+// PERFORMANCE: LIMITED CONCURRENCY
+// ============================================
+
+async function mapWithConcurrency(items, limit, asyncFn) {
+
+    const results = new Array(items.length);
+    let currentIndex = 0;
+
+    async function worker() {
+
+        while (true) {
+
+            const index = currentIndex++;
+
+            if (index >= items.length) {
+                break;
+            }
+
+            results[index] = await asyncFn(items[index], index);
+        }
+    }
+
+    const workerCount = Math.min(limit, items.length);
+
+    await Promise.all(
+        Array.from(
+            { length: workerCount },
+            () => worker()
+        )
+    );
+
+    return results;
+}
+
 // ================= MAIN BUILDING =================
 
 async function getMainBuildingData() {
@@ -725,10 +811,11 @@ const stations =
 await getStations();
 
 const buildings =
-await Promise.all(
-stations.map(getBuilding)
-);
-
+    await mapWithConcurrency(
+        stations,
+        4,
+        async (station) => getBuilding(station)
+    );
 let totalToday=0;
 let totalYesterday=0;
 let totalLifetime=0;
@@ -867,19 +954,21 @@ async function getGraph(type, stationId, date) {
     let timeMap = {};
 
     // ================= FETCH ALL INVERTER HISTORY IN PARALLEL =================
-const historyResults = await Promise.all(
-  inverters.map(inv =>
-    api(
-      "/v1.0/device/history",
-      {
-        deviceSn: String(inv.deviceSn),
-        startAt,
-        endAt,
-        granularity,
-        measurePoints: [measurePoint]
-      }
-    )
-  )
+// ================= FETCH INVERTER HISTORY WITH LIMITED CONCURRENCY =================
+const historyResults = await mapWithConcurrency(
+    inverters,
+    4,
+    async (inv) =>
+        api(
+            "/v1.0/device/history",
+            {
+                deviceSn: String(inv.deviceSn),
+                startAt,
+                endAt,
+                granularity,
+                measurePoints: [measurePoint]
+            }
+        )
 );
 
 // ================= PROCESS ALL INVERTER RESULTS =================
@@ -1554,9 +1643,10 @@ async function getCampusReport(campus, fromDate, toDate) {
         }
 
         // 3. GET REPORT FOR EACH BUILDING
-        const buildingReports = await Promise.all(
-
-            campusBuildings.map(async building => {
+            const buildingReports = await mapWithConcurrency(
+    campusBuildings,
+    4,
+    async (building) => {
 
                 const stationId =
                     building.stationId || building.id;
@@ -1681,9 +1771,8 @@ async function getCampusReport(campus, fromDate, toDate) {
 
                 }
 
-            })
-
-        );
+               }
+);
 
         // 4. CAMPUS TOTAL GENERATION
         const campusTotal = buildingReports.reduce(
@@ -1746,30 +1835,28 @@ async function getPgtInverterEnergy(stationId, date) {
             return [];
         }
 
-        // 3. GET BOTH ENERGY AND POWER HISTORY
-        const historyResults = await Promise.all(
+      // 3. GET BOTH ENERGY AND POWER HISTORY WITH LIMITED CONCURRENCY
+const historyResults = await mapWithConcurrency(
+    inverters,
+    4,
+    async (inv) =>
+        api(
+            "/v1.0/device/history",
+            {
+                deviceSn: String(inv.deviceSn),
 
-            inverters.map(inv =>
+                startAt: date,
+                endAt: date,
 
-                api(
-                    "/v1.0/device/history",
-                    {
-                        deviceSn: String(inv.deviceSn),
+                granularity: 1,
 
-                        startAt: date,
-                        endAt: date,
-
-                        granularity: 1,
-
-                        measurePoints: [
-                            "DailyActiveProduction",
-                            "TotalActiveACOutputPower"
-                        ]
-                    }
-                )
-
-            )
-        );
+                measurePoints: [
+                    "DailyActiveProduction",
+                    "TotalActiveACOutputPower"
+                ]
+            }
+        )
+);
 
         // 4. COMBINE ALL INVERTERS
         const timeMap = {};
@@ -1805,22 +1892,41 @@ async function getPgtInverterEnergy(stationId, date) {
                 const fullTime =
                     `${datePart} ${time}`;
 
-                // ENERGY - kWh
-                const energy =
-                    Number(
-                        item.itemList?.find(
-                            i => i.key === "DailyActiveProduction"
-                        )?.value || 0
-                    );
+              // GET ENERGY AND POWER IN ONE PASS
+let energyRaw;
+let powerRaw;
 
-                // POWER - W
-                const power =
-                    Number(
-                        item.itemList?.find(
-                            i => i.key === "TotalActiveACOutputPower"
-                        )?.value || 0
-                    );
+let hasEnergy = false;
+let hasPower = false;
 
+for (const point of item.itemList || []) {
+
+    if (
+        !hasEnergy &&
+        point.key === "DailyActiveProduction"
+    ) {
+        energyRaw = point.value;
+        hasEnergy = true;
+    }
+
+    if (
+        !hasPower &&
+        point.key === "TotalActiveACOutputPower"
+    ) {
+        powerRaw = point.value;
+        hasPower = true;
+    }
+
+    if (hasEnergy && hasPower) {
+        break;
+    }
+}
+
+// ENERGY - kWh
+const energy = Number(energyRaw || 0);
+
+// POWER - W
+const power = Number(powerRaw || 0);
                 if (!timeMap[fullTime]) {
 
                     timeMap[fullTime] = {
@@ -1884,6 +1990,11 @@ async function getPgtInverterEnergy(stationId, date) {
                     rawData[rawData.length - 1].time.replace(" ", "T")
                 );
 
+                // PRE-CALCULATE RAW TIMESTAMPS ONCE
+const rawTimes = rawData.map(row =>
+    new Date(row.time.replace(" ", "T")).getTime()
+);
+
             for (
                 let slot = new Date(firstDate);
                 slot <= lastDate;
@@ -1896,27 +2007,24 @@ async function getPgtInverterEnergy(stationId, date) {
 
                 let minDifference = Infinity;
 
-                // FIND NEAREST API READING
-                for (const row of rawData) {
+             // FIND NEAREST API READING USING PRE-CALCULATED TIME
+for (let i = 0; i < rawData.length; i++) {
 
-                    const rowTime =
-                        new Date(row.time.replace(" ", "T"));
+    const difference =
+        Math.abs(
+            rawTimes[i] -
+            slotTime.getTime()
+        );
 
-                    const difference =
-                        Math.abs(
-                            rowTime.getTime() -
-                            slotTime.getTime()
-                        );
+    if (difference < minDifference) {
 
-                    if (difference < minDifference) {
+        minDifference = difference;
 
-                        minDifference = difference;
+        nearest = rawData[i];
 
-                        nearest = row;
+    }
 
-                    }
-
-                }
+}
 
                 // ACCEPT ONLY WITHIN 5 MINUTES
                 if (

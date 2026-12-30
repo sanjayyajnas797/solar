@@ -360,14 +360,34 @@ const fetchAlerts = async () => {
 
 };
 
-// FETCH DATA
-const fetchData = async()=>{
-try{
+const fetchData = async () => {
+try {
 
- 
+const token = localStorage.getItem("token");
 
-const resSub = await fetch(`${API_BASE}/sub-buildings`);
+if (!token) {
+    console.error("Authentication token missing");
+    navigate("/");
+    return;
+}
+
+const resSub = await fetch(`${API_BASE}/sub-buildings`, {
+    method: "GET",
+    headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+    }
+});
+
+if (!resSub.ok) {
+    throw new Error(`Sub-buildings API failed: ${resSub.status}`);
+}
+
 const buildings = await resSub.json();
+
+if (!Array.isArray(buildings)) {
+    throw new Error("Sub-buildings API response is not an array");
+}
 
 const summary={
 NLCIL:{today:0,yesterday:0,total:0,count:0},

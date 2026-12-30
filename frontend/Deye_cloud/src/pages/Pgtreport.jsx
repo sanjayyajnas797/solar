@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 
@@ -21,6 +21,10 @@ const allowedStationIds = (user?.allowedStationIds || [])
     .map(id => String(id));
 
     const navigate = useNavigate();
+
+    const logoBuffersRef = useRef(null);
+    
+const headerBufferRef = useRef(null);
 
     const [fromDate, setFromDate] = useState("");
     const [toDate, setToDate] = useState("");
@@ -404,253 +408,179 @@ setTimeout(() => {
 
     };
 
- // =========================================================
-// PGT PREVIEW CALCULATION
-// SAME LOGIC AS EXCEL REPORT
 // =========================================================
-
-const previewInstalledCapacity =
-    Number(pgtCalculation?.installedDcCapacity) || 0;
-
-const previewInitialEnergy =
-    pgtCalculation?.initialInverterEnergy != null
-        ? Number(pgtCalculation.initialInverterEnergy)
-        : null;
-
-const previewFinalEnergy =
-    pgtCalculation?.finalInverterEnergy != null
-        ? Number(pgtCalculation.finalInverterEnergy)
-        : null;
-
-const previewTotalAC =
-    previewInitialEnergy !== null && previewFinalEnergy !== null
-        ? previewFinalEnergy - previewInitialEnergy
-        : null;
-
-const previewDifferentialEnergy =
-    pgtCalculation?.differentialEnergy != null
-        ? Number(pgtCalculation.differentialEnergy)
-        : 0;
-
-const previewGuaranteedPR =
-    pgtCalculation?.guaranteedPr != null
-        ? Number(pgtCalculation.guaranteedPr)
-        : 75;
-
-
-    // =========================================================
-// PGT START / END INDEX
+// PGT PREVIEW CALCULATION - PERFORMANCE OPTIMIZED
 // =========================================================
 
 const normalizePgtTime = (value) => {
-
-    if (!value) {
-        return null;
-    }
+    if (!value) return null;
 
     const match = String(value)
         .trim()
         .match(/(\d{2}):(\d{2})(?::\d{2})?/);
 
-    if (!match) {
-        return null;
-    }
+    if (!match) return null;
 
     return `${match[1]}:${match[2]}`;
 };
 
-// =========================================================
-// DISPLAY DATA FILTER - 08:00 AM TO 06:00 PM
-// ALL CAMPUSES
-// =========================================================
+const {
+    previewInstalledCapacity,
+    previewInitialEnergy,
+    previewFinalEnergy,
+    previewTotalAC,
+    previewDifferentialEnergy,
+    previewGuaranteedPR,
+    visibleReportData,
+    pgtStartTime,
+    pgtEndTime,
+    pgtStartIndex,
+    pgtEndIndex,
+    pgtCalculationRows,
+    totalPoaGhi,
+    totalPoaGii,
+    previewPgtGiiTotal,
+    previewReferenceYield,
+    previewFinalYield,
+    previewPerformanceRatio,
+    previewPgtResult
+} = useMemo(() => {
 
-const visibleReportData = reportData.filter(row => {
+    const installedCapacity =
+        Number(pgtCalculation?.installedDcCapacity) || 0;
 
-    const time = normalizePgtTime(row.time);
+    const initialEnergy =
+        pgtCalculation?.initialInverterEnergy != null
+            ? Number(pgtCalculation.initialInverterEnergy)
+            : null;
 
-    return (
-        time !== null &&
-        time >= "08:00" &&
-        time <= "18:00"
+    const finalEnergy =
+        pgtCalculation?.finalInverterEnergy != null
+            ? Number(pgtCalculation.finalInverterEnergy)
+            : null;
+
+    const totalAC =
+        initialEnergy !== null && finalEnergy !== null
+            ? finalEnergy - initialEnergy
+            : null;
+
+    const differentialEnergy =
+        pgtCalculation?.differentialEnergy != null
+            ? Number(pgtCalculation.differentialEnergy)
+            : 0;
+
+    const guaranteedPR =
+        pgtCalculation?.guaranteedPr != null
+            ? Number(pgtCalculation.guaranteedPr)
+            : 75;
+
+    const startTime =
+        normalizePgtTime(pgtCalculation?.testStartDateTime);
+
+    const endTime =
+        normalizePgtTime(pgtCalculation?.testEndDateTime);
+
+    const visibleRows = reportData.filter(row => {
+        const time = normalizePgtTime(row.time);
+
+        return (
+            time !== null &&
+            time >= "08:00" &&
+            time <= "18:00"
+        );
+    });
+
+    const startIndex = reportData.findIndex(
+        row => normalizePgtTime(row.time) === startTime
     );
 
-});
-// ---------------------------------------------------------
-// START TIME = FIRST GHI > 750 ROW
-// Backend already calculates this
-// ---------------------------------------------------------
-
-const pgtStartTime =
-    normalizePgtTime(
-        pgtCalculation?.testStartDateTime
+    const endIndex = reportData.findIndex(
+        row => normalizePgtTime(row.time) === endTime
     );
 
+    const calculationRows =
+        startIndex >= 0 && endIndex >= startIndex
+            ? reportData
+                .slice(startIndex, endIndex + 1)
+                .filter(row =>
+                    row.isPgtStart !== true &&
+                    row.is_pgt_start !== true
+                )
+            : [];
 
-// ---------------------------------------------------------
-// END TIME = 5000 REACHED
-// OR LAST AVAILABLE ROW
-// Backend already calculates this
-// ---------------------------------------------------------
+    let poaGhi = 0;
+    let poaGii = 0;
 
-const pgtEndTime =
-    normalizePgtTime(
-        pgtCalculation?.testEndDateTime
-    );
-
-
-// ---------------------------------------------------------
-// FIND START INDEX
-// ---------------------------------------------------------
-
-
-const pgtStartIndex =
-    reportData.findIndex(
-        row =>
-            normalizePgtTime(row.time) ===
-            pgtStartTime
-    );
-
-const pgtEndIndex =
-    reportData.findIndex(
-        row =>
-            normalizePgtTime(row.time) ===
-            pgtEndTime
-    );
-
-  
-// =========================================================
-// PGT ROWS - START TO END
-// =========================================================
-
-// =========================================================
-// PGT ROWS - START TO END
-// EXCLUDE WATCHER ROW FROM 15-MINUTE CALCULATIONS
-// =========================================================
-
-const pgtCalculationRows =
-    pgtStartIndex >= 0 && pgtEndIndex >= pgtStartIndex
-        ? reportData
-            .slice(pgtStartIndex, pgtEndIndex + 1)
-            .filter(row =>
-                row.isPgtStart !== true &&
-                row.is_pgt_start !== true
-            )
-        : [];
-
-// =========================================================
-// TOTAL POA GHI
-// SAME FORMULA AS EXCEL
-// ((CURRENT GHI + NEXT GHI) / 2) * 0.25
-// =========================================================
-
-const totalPoaGhi = pgtCalculationRows.reduce(
-    (sum, row, index) => {
-
-        const nextRow = pgtCalculationRows[index + 1];
+    for (let i = 0; i < calculationRows.length; i++) {
+        const row = calculationRows[i];
+        const nextRow = calculationRows[i + 1];
 
         if (
-            !nextRow ||
-            row.ghi === null ||
-            row.ghi === undefined ||
-            nextRow.ghi === null ||
-            nextRow.ghi === undefined
+            nextRow &&
+            row.ghi !== null &&
+            row.ghi !== undefined &&
+            nextRow.ghi !== null &&
+            nextRow.ghi !== undefined
         ) {
-            return sum;
+            poaGhi += (
+                (Number(row.ghi) + Number(nextRow.ghi)) / 2
+            ) * 0.25;
         }
 
-        return sum + (
-            (Number(row.ghi) + Number(nextRow.ghi)) / 2
-        ) * 0.25;
-
-    },
-    0
-);
-
-// =========================================================
-// TOTAL POA GII
-// ALL CAMPUSES - SUM OF BACKEND GII INTERVALS
-// =========================================================
-
-const totalPoaGii = pgtCalculationRows.reduce(
-    (sum, row) => {
         const interval = Number(row.giiIrradiationInterval);
-        return sum + (Number.isFinite(interval) ? interval : 0);
-    },
-    0
-);
 
+        if (Number.isFinite(interval)) {
+            poaGii += interval;
+        }
+    }
 
-// =========================================================
-// PGT PREVIEW REFERENCE YIELD
-// SAME AS EXCEL K COLUMN SUM BETWEEN START AND END
-// EXCLUDE WATCHER ROW
-// =========================================================
-// =========================================================
-// PGT PREVIEW REFERENCE YIELD
-// NLCIL & BTPS: STOP CUMULATIVE - START CUMULATIVE
-// OTHER CAMPUSES: EXISTING INTERVAL SUM
-// =========================================================
+    const referenceYield =
+        poaGii > 0
+            ? poaGii / 1000
+            : null;
 
-// =========================================================
-// PGT PREVIEW REFERENCE YIELD
-// BTPS: SUM OF GII INTERVALS
-// NLCIL: KEEP EXISTING CUMULATIVE CALCULATION
-// OTHER CAMPUSES: EXISTING INTERVAL SUM
-// =========================================================
+    const finalYield =
+        totalAC !== null && installedCapacity > 0
+            ? (totalAC - differentialEnergy) / installedCapacity
+            : null;
 
-const previewPgtGiiTotal = pgtCalculationRows.reduce(
-    (sum, row) => {
-        const interval = Number(row.giiIrradiationInterval);
-        return sum + (Number.isFinite(interval) ? interval : 0);
-    },
-    0
-);
+    const performanceRatio =
+        finalYield !== null &&
+        referenceYield !== null &&
+        referenceYield > 0
+            ? (finalYield / referenceYield) * 100
+            : null;
 
-const previewReferenceYield =
-    previewPgtGiiTotal > 0
-        ? previewPgtGiiTotal / 1000
-        : null;
+    const result =
+        performanceRatio !== null
+            ? performanceRatio >= guaranteedPR
+                ? "PASS"
+                : "FAIL"
+            : "PENDING";
 
-// =========================================================
-// FINAL YIELD
-// (TOTAL AC - DIFFERENTIAL) / INSTALLED CAPACITY
-// =========================================================
+    return {
+        previewInstalledCapacity: installedCapacity,
+        previewInitialEnergy: initialEnergy,
+        previewFinalEnergy: finalEnergy,
+        previewTotalAC: totalAC,
+        previewDifferentialEnergy: differentialEnergy,
+        previewGuaranteedPR: guaranteedPR,
+        visibleReportData: visibleRows,
+        pgtStartTime: startTime,
+        pgtEndTime: endTime,
+        pgtStartIndex: startIndex,
+        pgtEndIndex: endIndex,
+        pgtCalculationRows: calculationRows,
+        totalPoaGhi: poaGhi,
+        totalPoaGii: poaGii,
+        previewPgtGiiTotal: poaGii,
+        previewReferenceYield: referenceYield,
+        previewFinalYield: finalYield,
+        previewPerformanceRatio: performanceRatio,
+        previewPgtResult: result
+    };
 
-const previewFinalYield =
-    previewTotalAC !== null &&
-    previewInstalledCapacity > 0
-        ? (
-            previewTotalAC - previewDifferentialEnergy
-        ) / previewInstalledCapacity
-        : null;
-
-
-// =========================================================
-// PERFORMANCE RATIO
-// (FINAL YIELD / REFERENCE YIELD) * 100
-// =========================================================
-
-const previewPerformanceRatio =
-    previewFinalYield !== null &&
-    previewReferenceYield !== null &&
-    previewReferenceYield > 0
-        ? (
-            previewFinalYield /
-            previewReferenceYield
-        ) * 100
-        : null;
-
-
-// =========================================================
-// PGT RESULT
-// =========================================================
-
-const previewPgtResult =
-    previewPerformanceRatio !== null
-        ? previewPerformanceRatio >= previewGuaranteedPR
-            ? "PASS"
-            : "FAIL"
-        : "PENDING";
+}, [reportData, pgtCalculation]);
 
    
 
@@ -766,11 +696,6 @@ worksheet.getRow(2).height = 34;
 // Gap between company header and report title
 worksheet.getRow(3).height = 22;
 
-
-// =========================================================
-// LOAD LOGOS
-// =========================================================
-
 const loadImageBuffer = async (src) => {
 
     const response = await fetch(src);
@@ -782,12 +707,22 @@ const loadImageBuffer = async (src) => {
     return await response.arrayBuffer();
 };
 
-const nlcLogoBuffer =
-    await loadImageBuffer(MainLogo);
+// Load logos only once and reuse cached buffers
+if (!logoBuffersRef.current) {
 
-const sunLogoBuffer =
-    await loadImageBuffer(SunLogo);
+    const [nlcBuffer, sunBuffer] = await Promise.all([
+        loadImageBuffer(MainLogo),
+        loadImageBuffer(SunLogo)
+    ]);
 
+    logoBuffersRef.current = {
+        nlc: nlcBuffer,
+        sun: sunBuffer
+    };
+}
+
+const nlcLogoBuffer = logoBuffersRef.current.nlc;
+const sunLogoBuffer = logoBuffersRef.current.sun;
 
 // =========================================================
 // ADD LOGOS
@@ -1128,17 +1063,15 @@ const createHeaderImage = async (
 };
 
 
-// =====================================================
-// CREATE HEADER
-// =====================================================
-
-const headerBuffer =
-    await createHeaderImage(
+/// Create header image only once and reuse it
+if (!headerBufferRef.current) {
+    headerBufferRef.current = await createHeaderImage(
         nlcLogoBuffer,
         sunLogoBuffer
     );
+}
 
-
+const headerBuffer = headerBufferRef.current;
 // =====================================================
 // ADD HEADER IMAGE TO EXCEL
 // =====================================================
