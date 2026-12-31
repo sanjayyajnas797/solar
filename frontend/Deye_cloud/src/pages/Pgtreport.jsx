@@ -1537,34 +1537,16 @@ current.getCell(8).value =
         : "-";
 
 
- 
-// -----------------------------------------------------
-// CALCULATED kWh
-// EXCEL FORMULA
-// ((CURRENT INVERTER POWER + NEXT INVERTER POWER) / 2) * 0.25
-// -----------------------------------------------------
-
-if (
-    index < excelReportData.length - 1 &&
-    row.inverterPowerKw !== null &&
-    row.inverterPowerKw !== undefined &&
-    excelReportData[index + 1].inverterPowerKw !== null &&
-    excelReportData[index + 1].inverterPowerKw !== undefined
-) {
-    current.getCell(9).value = {
-        formula:
-            `((H${excelRow}+H${excelRow + 1})/2)*0.25`,
-        result:
-            row.calculatedKwh !== null &&
-            row.calculatedKwh !== undefined
-                ? Number(row.calculatedKwh)
-                : 0
-    };
-} else {
-    current.getCell(9).value = "-";
-}
+ // CALCULATED kWh - USE BACKEND VALUE ONLY
+current.getCell(9).value =
+    row.calculatedKwh !== null &&
+    row.calculatedKwh !== undefined
+        ? Number(row.calculatedKwh)
+        : "-";
 
 current.getCell(9).numFmt = "0.00";
+
+
 
             // -----------------------------------------------------
             // INVERTER INTERVAL
@@ -1577,42 +1559,23 @@ current.getCell(9).numFmt = "0.00";
 // POA GHI IRRADIATION INTERVAL - EXCEL FORMULA
 // ((CURRENT GHI + NEXT GHI) / 2) * 0.25
 // -----------------------------------------------------
-if (
-    index < excelReportData.length - 1 &&
-    row.ghi !== null &&
-    row.ghi !== undefined &&
-    excelReportData[index + 1].ghi !== null &&
-    excelReportData[index + 1].ghi !== undefined
-) {
-    current.getCell(10).value = {
-        formula: `((D${excelRow}+D${excelRow + 1})/2)*0.25`,
-        result: Number(row.ghiIrradiationInterval ?? 0)
-    };
-} else {
-    current.getCell(10).value = row.ghiIrradiationInterval ?? "-";
-}
-
-// -----------------------------------------------------
-// POA GII IRRADIATION INTERVAL - EXCEL FORMULA
-// ((CURRENT GII + NEXT GII) / 2) * 0.25
-// -----------------------------------------------------
-if (
-    index < excelReportData.length - 1 &&
-    row.gii !== null &&
-    row.gii !== undefined &&
-    excelReportData[index + 1].gii !== null &&
-    excelReportData[index + 1].gii !== undefined
-) {
-    current.getCell(11).value = {
-        formula: `((E${excelRow}+E${excelRow + 1})/2)*0.25`,
-        result: Number(row.giiIrradiationInterval ?? 0)
-    };
-} else {
-    current.getCell(11).value = row.giiIrradiationInterval ?? "-";
-}
+// POA GHI IRRADIATION INTERVAL - BACKEND VALUE ONLY
+current.getCell(10).value =
+    row.ghiIrradiationInterval !== null &&
+    row.ghiIrradiationInterval !== undefined
+        ? Number(row.ghiIrradiationInterval)
+        : "-";
+// POA GII IRRADIATION INTERVAL - BACKEND VALUE ONLY
+current.getCell(11).value =
+    row.giiIrradiationInterval !== null &&
+    row.giiIrradiationInterval !== undefined
+        ? Number(row.giiIrradiationInterval)
+        : "-";
 
 current.getCell(10).numFmt = "0.00";
 current.getCell(11).numFmt = "0.00";
+
+
 // -----------------------------------------------------
 // REMARKS
 // -----------------------------------------------------
@@ -1830,9 +1793,11 @@ current.height = 22;
             vertical: "middle"
         };
 
-        worksheet.getCell(totalRow, 9).value = {
-    formula: `SUM(I${dataStartRow}:I${dataStartRow + excelReportData.length - 1})`,
-    result: excelReportData.reduce(
+      
+      
+// TOTAL CALCULATED kWh
+worksheet.getCell(totalRow, 9).value =
+    excelReportData.reduce(
         (sum, row) =>
             sum + (
                 row.calculatedKwh != null
@@ -1840,31 +1805,17 @@ current.height = 22;
                     : 0
             ),
         0
-    )
-};
-      
-// TOTAL POA GHI - J COLUMN
-worksheet.getCell(totalRow, 10).value = {
-    formula:
-        pgtStartExcelRow !== null &&
-        pgtEndExcelRow !== null
-            ? `SUM(J${pgtStartExcelRow}:J${pgtEndExcelRow})`
-            : "0",
-    result: Number(totalPoaGhi)
-};
+    );
 
-// TOTAL POA GII - K COLUMN
-// ALL CAMPUSES - SUM OF GII INTERVALS
-worksheet.getCell(totalRow, 11).value = {
-    formula:
-        pgtStartExcelRow !== null &&
-        pgtEndExcelRow !== null
-            ? `SUM(K${pgtStartExcelRow}:K${pgtEndExcelRow})`
-            : "0",
-    result: Number(totalPoaGii)
-};
+// TOTAL POA GHI
+worksheet.getCell(totalRow, 10).value =
+    Number(totalPoaGhi) || 0;
 
-// REMARKS - L COLUMN
+// TOTAL POA GII
+worksheet.getCell(totalRow, 11).value =
+    Number(totalPoaGii) || 0;
+
+// REMARKS
 worksheet.getCell(totalRow, 12).value = "-";
 
 
